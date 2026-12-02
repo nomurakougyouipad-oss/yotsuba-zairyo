@@ -851,6 +851,8 @@ ul.plain{margin:0;padding-left:1.2em}
 .mtr .tag{align-self:flex-start;margin:0}
 .mtr-src{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .mtr-ask{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:var(--amber)}
+.mtr-oth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mtr-oth .inp{flex:1 1 180px;min-width:0;max-width:280px}
 .pick.sm button{min-height:40px;padding:6px 12px;font-size:14px}
 .pick button.rec{border-style:dashed;border-color:var(--amber)}
 .pick button.oth{border-style:dashed;color:var(--muted)}   /* 「なおす」の「ほか…」（ボタンにない値を書く。11/9） */

@@ -16,6 +16,8 @@
 //   メーカーが空で、LINE にメーカーのボタンの名前が書いてあれば、それを入れる。メーカーに入れた名前は、品名のおわりに足す字からのぞく
 // - 11/24（事務員さん・大岡産業の表）：ねじ込み継手の材質は SUS304・FCMB（黒）・FCMB（白）・S25C（高圧）。「316」「316L」「PT370」は書いてあるまま。
 //   「高圧」「S25C」は S25C（高圧）（高圧がない品物ならオレンジ）。S25C（高圧）のときは厚さ（高圧）（Sch80・Sch160）も（fixNeji）
+// - 12/2（事務員さん・ND26118）：「SUS304 平板 PL-3×1219×2438」が 厚さ t3.2 になって送られた。寸法の値の数が LINE にないときは、入れずにオレンジで聞く。
+//   書いてある数（t3）を「LINE のまま」としておすすめにする。ボタンにない数は、オレンジの行の欄に書いて「これにする」（fixNums）
 import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, call } from "./firebase.js";
 import { esc } from "./common.js";
@@ -95,9 +97,47 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     if (it && WELD.has(r.key) && !hasThick(body)) Object.keys(r.vals).filter(k => /^厚さ/.test(k)).forEach(k => delete r.vals[k]);
     if (it && WELD.has(r.key) && r.vals["材質"]) askMore(r);
     if (it && r.key === NEJI) fixNeji(r, body, guess);
+    if (it) fixNums(r, it, body, guess);
     if (r.qty == null) r.ask.push("数");
     return r;
   };
+  /** 書いてある数を、近いボタンの数に変えない（12/2 事務員さん：「SUS304 平板 PL-3×1219×2438(4'×8'版)」が 厚さ t3.2 になって、そのまま送られた）。
+   *  寸法の行（材質・メーカー・種類・規格などのぞく）の値の数が LINE の文に見つからないときは、入れずにオレンジで聞く。
+   *  LINE の数のうち、ほかの行に使っていない数が1つだけあり、値が「t3.2」「φ16」のような1つの数なら、その数にした値（t3）を「LINE のまま」としておすすめにする。
+   *  かっこの中の書き方（1219×2438（4×8）の 4×8）・定尺6m の 6000 も、書いてあるにする */
+  const NUM_SKIP = /^(材質|メーカー|種類|形|規格|色|品名|セット)/;
+  const NUM_REC = /^(厚さ|板厚|径|直径|幅|長さ)/;
+  const numsOf = s => (String(s || "").normalize("NFKC").match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const altsOf = v => {
+    const t = String(v || "").normalize("NFKC");
+    const alts = [t.replace(/[(（][^)）]*[)）]/g, " "), ...[...t.matchAll(/[(（]([^)）]*)[)）]/g)].map(m => m[1])].map(numsOf).filter(a => a.length);
+    const m = t.match(/定尺\s*(\d+(?:\.\d+)?)\s*m/i);
+    if (m) alts.push([Number(m[1]) * 1000]);
+    return alts;
+  };
+  function fixNums(r, it, body, guess) {
+    const have = numsOf(body);
+    // 「1m」「4ｍ」は 1000・4000 とも書いてあるにする（寸切りボルト M20x1m → 長さ 1000）。mm はそのまま
+    for (const m of String(body || "").normalize("NFKC").matchAll(/(\d+(?:\.\d+)?)\s*[mM](?![mM])/g)) have.push(Number(m[1]) * 1000);
+    const inText = a => a.every(n => have.includes(n));
+    const bad = it.opts.map(o => o[0]).filter(k => !NUM_SKIP.test(k) && r.vals[k] && rowShown(it, k, r.vals) && !(guess || []).includes(k) && !r.ask.includes(k))
+      .filter(k => { const a = altsOf(r.vals[k]); return a.length && !a.some(inText); });
+    if (!bad.length) return;
+    // ほかの行（材質の SUS304 の 304 などもふくむ）・型番・品名に残す字で使っている数をのぞいた、LINE の数
+    const used = new Set();
+    it.opts.forEach(([k]) => { if (!bad.includes(k) && r.vals[k]) altsOf(r.vals[k]).filter(inText).flat().forEach(n => used.add(n)); });
+    numsOf(`${r.model || ""} ${r.extra || ""}`).forEach(n => used.add(n));
+    const left = [...new Set(have.filter(n => !used.has(n)))];
+    for (const k of bad) {
+      const v = r.vals[k], t = String(v).normalize("NFKC").trim();
+      const rec = left.length === 1 && bad.length === 1 && NUM_REC.test(k) && /^[tTφΦ]?\d+(?:\.\d+)?(?:mm)?$/.test(t) ? t.replace(/\d+(?:\.\d+)?/, String(left[0])) : "";
+      r.numAsk = { ...(r.numAsk || {}), [k]: { was: v, rec } };
+      if (rec) r.vals[k] = rec;
+      r.ask.unshift(k);
+      r.askNote[k] = rec ? `LINE には「${left[0]}」と書いてあります。${k}のボタンに同じ数がないので、書いてあるままをおすすめにしました。どれですか？`
+        : `「${v}」の数が LINE に見つかりません（${r.how === "memo" ? "前にえらんだ値" : "AI の当て"}）。${k}はどれですか？ ボタンにない数は、下の欄に書いてください`;
+    }
+  }
   /** くらべるための書き方のゆれをそろえる（11/19 持ち主：半角カナ・英字の大文字小文字・ひらがなとカタカナ・かっこ・「磨き」と「ミガキ」など）。品名には使わない */
   const SAME_WORDS = [["磨き", "ミガキ"], ["磨", "ミガキ"], ["黒皮", "クロカワ"]];
   const fold = s => {
@@ -307,11 +347,17 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       // ボタンの下の小さい字（⚙ 設定の「ボタンの下の字」。FSGP「SGP の管用・スケジュールなし」など。11/5）
       // 「えらばなくてもよい」行で聞くとき（11/19）：AI の値は「おすすめ」にしないで「AI の当て」。「書かない（空のまま）」もえらべる
       const opt = !!(r.optAsk && r.optAsk[k]);
-      const sub = v => (v === g0 ? (opt ? "AI の当て" : "おすすめ") : chipHint(it, k, v));
+      // 書いてある数とちがう値（12/2）：書いてあるまま（LINE のまま）をおすすめに。なければ AI の当て（前にえらんだ値）は、おすすめにしない
+      const na = r.numAsk && r.numAsk[k], naWho = r.how === "memo" ? "前にえらんだ値" : "AI の当て";
+      const sub = v => (na ? (na.rec && v === na.rec ? "LINE のまま" : v === na.was ? naWho : chipHint(it, k, v)) : v === g0 ? (opt ? "AI の当て" : "おすすめ") : chipHint(it, k, v));
+      const isRec = v => (na ? !!na.rec && v === na.rec : v === g0 && !opt);
       return `<div class="mtr-ask"><span>${esc(r.askNote[k] || `${k}が書いてありません。どれですか？`)}</span><div class="pick sm">` +
-        [...new Set([g0, ...ch])].filter(Boolean).map(v => `<button type="button" data-mask="${esc(k)}" data-r="${i}" data-v="${esc(v)}"${v === g0 && !opt ? ' class="rec"' : ""}>${esc(v)}${sub(v) ? `<small>${esc(sub(v))}</small>` : ""}</button>`).join("") +
+        [...new Set([g0, na ? na.was : "", ...ch])].filter(Boolean).map(v => `<button type="button" data-mask="${esc(k)}" data-r="${i}" data-v="${esc(v)}"${isRec(v) ? ' class="rec"' : ""}>${esc(v)}${sub(v) ? `<small>${esc(sub(v))}</small>` : ""}</button>`).join("") +
         (opt ? `<button type="button" data-mask="${esc(k)}" data-r="${i}" data-v="">書かない<small>空のまま</small></button>` : "") +
-        "</div></div>";
+        "</div>" +
+        (na ? `<div class="mtr-oth"><input class="inp" data-maskin="${esc(k)}" data-r="${i}" placeholder="ボタンにない数を書く（例 ${esc(na.rec || na.was)}）" aria-label="${esc(k)}を書く" autocomplete="off">` +
+          `<button type="button" class="btn" data-maskoth="${esc(k)}" data-r="${i}">これにする</button></div>` : "") +
+        "</div>";
     }).join("");
     return `
       <li class="mtr${r.ask.length ? " ask" : it ? "" : " free"}" data-r="${i}">
@@ -378,7 +424,17 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       const r = match.rows[Number(d.r)];
       if (d.v) r.vals[d.mask] = d.v; else delete r.vals[d.mask];   // 「書かない（空のまま）」（11/19）
       r.ask = r.ask.filter(k => k !== d.mask);
+      if (r.numAsk) delete r.numAsk[d.mask];
       askMore(r);   // えらんだら出てくる行も聞く（PT370 にしたら厚さ。11/5）
+      render();
+    } else if (d.maskoth) {
+      // ボタンにない数を書いて「これにする」（12/2）：書いた字のまま、その行に入れる（「なおす」の「ほか…」と同じ）
+      const r = match.rows[Number(d.r)], inp = t.closest(".mtr-oth").querySelector("[data-maskin]"), v = String(inp.value || "").normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 100);
+      if (!v) { inp.focus(); return; }
+      r.vals[d.maskoth] = v;
+      r.ask = r.ask.filter(k => k !== d.maskoth);
+      if (r.numAsk) delete r.numAsk[d.maskoth];
+      askMore(r);
       render();
     } else if (d.medit) {
       const r = match.rows[Number(d.medit)];
