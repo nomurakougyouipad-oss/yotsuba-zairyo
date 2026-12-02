@@ -80,6 +80,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       ask: [...(guess || [])].filter(k => it && it.opts.some(o => o[0] === k && !o[2]) && rowShown(it, k, vals)),   // 「えらばなくてもよい」行・出さない行（10/21）は聞かない
       askNote: {}, model: it ? modelOf(body) : "", white, extra: it ? ex : "",
     };
+    if (it) moveRows(r, it, guess);
     if (it) fixOptional(r, it, body, guess);
     // 溶接フランジの種類・形・規格は、LINE に書いていなければ（AI が guess にした・値がない）はじめからえらんでおくボタンで入れて聞かない（11/9 持ち主）
     const quiet = it ? (LINE_DEF[r.key] || []).filter(k => rowDef(it, k)) : [];
@@ -105,6 +106,25 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
    *  寸法の行（材質・メーカー・種類・規格などのぞく）の値の数が LINE の文に見つからないときは、入れずにオレンジで聞く。
    *  LINE の数のうち、ほかの行に使っていない数が1つだけあり、値が「t3.2」「φ16」のような1つの数なら、その数にした値（t3）を「LINE のまま」としておすすめにする。
    *  かっこの中の書き方（1219×2438（4×8）の 4×8）・定尺6m の 6000 も、書いてあるにする */
+  /** 材質で分けた行（12/2 持ち主 案ア：鋼板の「厚さ（SS400）」「厚さ（SUS）」）。出ていない行や、品物にない前の行（「厚さ」）に入った値を、
+   *  同じ名前の出ている行にうつす（同じ数のボタンがあれば、そのボタン。なければ書いてあるまま。数が LINE とちがえば fixNums が聞く）。
+   *  うつしても空の行は聞く。溶接継手（fixThick）・ねじ込み継手（fixNeji）は、それぞれのやり方のまま */
+  const baseOf = k => String(k).replace(/（[^）]*）$/, "");
+  function moveRows(r, it, guess) {
+    if (WELD.has(r.key) || r.key === NEJI) return;
+    const split = it.opts.filter(([s]) => it.opts.some(([o]) => o !== s && baseOf(o) === baseOf(s))).map(([s]) => s);
+    if (!split.length) return;
+    for (const k of Object.keys(r.vals)) {
+      if (k === EXTRA || !r.vals[k] || (it.opts.some(o => o[0] === k) && rowShown(it, k, r.vals))) continue;
+      const to = it.opts.find(([s]) => s !== k && split.includes(s) && baseOf(s) === baseOf(k) && rowShown(it, s, r.vals) && !r.vals[s]);
+      if (!to) continue;
+      const n = numsOf(r.vals[k]).join("×");
+      r.vals[to[0]] = (n && to[1].find(b => numsOf(b).join("×") === n)) || r.vals[k];
+      delete r.vals[k];
+      if ((guess || []).includes(k) && !r.ask.includes(to[0])) r.ask.push(to[0]);   // AI が「書いていない」と言った値は聞く
+    }
+    split.filter(s => rowShown(it, s, r.vals) && !r.vals[s] && !r.ask.includes(s)).forEach(s => r.ask.push(s));
+  }
   const NUM_SKIP = /^(材質|メーカー|種類|形|規格|色|品名|セット)/;
   const NUM_REC = /^(厚さ|板厚|径|直径|幅|長さ)/;
   const numsOf = s => (String(s || "").normalize("NFKC").match(/\d+(?:\.\d+)?/g) || []).map(Number);
@@ -130,11 +150,14 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     const left = [...new Set(have.filter(n => !used.has(n)))];
     for (const k of bad) {
       const v = r.vals[k], t = String(v).normalize("NFKC").trim();
-      const rec = left.length === 1 && bad.length === 1 && NUM_REC.test(k) && /^[tTφΦ]?\d+(?:\.\d+)?(?:mm)?$/.test(t) ? t.replace(/\d+(?:\.\d+)?/, String(left[0])) : "";
+      // 書いてある数と同じ数のボタンがあれば、そのボタン（SUS の t3.0 など）。なければ値の書き方で数だけかえる（t3.2 → t3）
+      const btn = left.length === 1 ? ((it.opts.find(o => o[0] === k) || [k, []])[1]).find(b => { const bn = numsOf(b); return bn.length === 1 && bn[0] === left[0]; }) : "";
+      const rec = left.length === 1 && bad.length === 1 && NUM_REC.test(k) && /^[tTφΦ]?\d+(?:\.\d+)?(?:mm)?$/.test(t) ? (btn || t.replace(/\d+(?:\.\d+)?/, String(left[0]))) : "";
       r.numAsk = { ...(r.numAsk || {}), [k]: { was: v, rec } };
       if (rec) r.vals[k] = rec;
       r.ask.unshift(k);
-      r.askNote[k] = rec ? `LINE には「${left[0]}」と書いてあります。${k}のボタンに同じ数がないので、書いてあるままをおすすめにしました。どれですか？`
+      r.askNote[k] = rec && btn ? `LINE には「${left[0]}」と書いてあります（${r.how === "memo" ? "前にえらんだ値" : "AI の当て"}は ${v}）。同じ数のボタン ${btn} をおすすめにしました。どれですか？`
+        : rec ? `LINE には「${left[0]}」と書いてあります。${k}のボタンに同じ数がないので、書いてあるままをおすすめにしました。どれですか？`
         : `「${v}」の数が LINE に見つかりません（${r.how === "memo" ? "前にえらんだ値" : "AI の当て"}）。${k}はどれですか？ ボタンにない数は、下の欄に書いてください`;
     }
   }

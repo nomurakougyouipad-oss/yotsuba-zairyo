@@ -81,7 +81,7 @@ async function catalogItems() {
   for (const c of arr(raw.cats)) {
     for (const it of arr(c.items)) {
       if (it.free || it.hidden) continue;
-      item.set(`${c.id}:${it.id}`, { name: it.name, tpl: it.tpl || "", unit: it.unit || "", opts: arr(it.opts).map(o => [o[0], arr(o[1]), !!o[2]]) });
+      item.set(`${c.id}:${it.id}`, { name: it.name, tpl: it.tpl || "", unit: it.unit || "", opts: arr(it.opts).map(o => [o[0], arr(o[1]), !!o[2]]), when: it.when || {} });
     }
   }
   return item;
@@ -92,8 +92,13 @@ async function catalogItems() {
 // ボタンにないメーカーは、ほかのメーカーをえらばずに、書いてあるまま入れる
 // 12/2（事務員さん）：「SUS304 平板 PL-3×1219×2438(4'×8'版)」が 厚さ t3.2 になった（ボタンに t3 がないので、近い t3.2 をえらんだ）。
 // 書いてある数を、近いボタンの数に変えない（アプリの line-match.js fixNums でも、数が LINE にないときはオレンジで聞く）
+// 12/2（持ち主 案ア）：鋼板の厚さを材質で分けた（厚さ（SS400）・厚さ（SUS））。「この行を出すとき」を品物一覧の行に書いて、合う行に入れてもらう
+const whenText = (it, n) => {
+  const w = it.when && it.when[n], vs = arr(w && w.vals), rows = arr(w && w.rows).length ? arr(w.rows) : [w && w.row].filter(Boolean);
+  return w && vs.length && rows.length ? `（${rows.join("か")}が ${vs.join("・")}${w.not ? " 以外" : ""} のときだけ）` : "";
+};
 function matchPrompt(item, list) {
-  const cat = [...item].map(([k, it]) => `${k}｜${it.name}｜${it.tpl}｜${it.opts.map(([n, v, opt]) => `${n}${opt ? "（えらばなくてもよい）" : ""}=${v.join("/")}`).join("；")}｜単位 ${it.unit}`).join("\n");
+  const cat = [...item].map(([k, it]) => `${k}｜${it.name}｜${it.tpl}｜${it.opts.map(([n, v, opt]) => `${n}${opt ? "（えらばなくてもよい）" : ""}${whenText(it, n)}=${v.join("/")}`).join("；")}｜単位 ${it.unit}`).join("\n");
   return "あなたは鉄工所の事務員を手伝います。現場の人が LINE に書いた材料の注文を、会社の「品物一覧」に当てはめてください。\n\n" +
     "# 品物一覧（1行に1品物。キー｜名前｜書き方のひな形｜えらべる値｜単位）\n" + cat + "\n\n" +
     "# LINE の品名の行（番号: 文）\n" + list.map(x => `${x.i}: ${x.text}`).join("\n") + "\n\n" +
@@ -106,6 +111,7 @@ function matchPrompt(item, list) {
     "えらべる値にない種類・規格なども、合う名前の行があれば、その行に書いてあるまま入れる（例：WN フランジ → 種類 WN／30K → 規格 30K）。\n" +
     "- 数（厚さ・径・サイズ・長さなど）は、LINE に書いてある数を変えない。えらべる値に同じ数がないときは、近い値をえらばずに、書いてある数を、えらべる値と同じ書き方で書く" +
     "（例：PL-3 → 厚さ t3（t3.2 にしない）／φ15 → 径 φ15（φ16 にしない）／t1.5 → 厚さ t1.5）。6000 → 定尺6m・1m → 1000 のような、同じ長さの書きかえはよい。\n" +
+    "- 「（材質が … のときだけ）」のような行は、その条件に合うときだけ vals に入れる（例：材質 SUS304 の鋼板なら 厚さ（SUS）に入れて、厚さ（SS400）には入れない）。\n" +
     "- LINE に書いていない値（例：材質がない）は、いちばんありそうな値を vals に入れ、その名前を guess に入れる。書いてある値は guess に入れない。\n" +
     "- ただし「（えらばなくてもよい）」の行（メーカー・異径の枝のサイズ など）は、LINE に書いてあるときだけ vals に入れる。書いていなければ vals にも guess にも入れない（ありそうな値を入れない）。\n" +
     "- メーカーは、LINE に書いてあるメーカーだけを入れる。えらべる値にないメーカーは、ほかのメーカーをえらばずに、メーカーの行に書いてあるまま入れる" +
