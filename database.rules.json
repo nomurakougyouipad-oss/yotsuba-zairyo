@@ -304,6 +304,20 @@
           "to": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)" },
           "by": { ".validate": "newData.isString() && newData.val().length <= 40" },
           "at": { ".validate": "newData.isNumber() && (newData.val() == now || newData.val() == data.val())" },
+          "ai": {
+            "kaiage": { ".validate": "newData.isNumber() && newData.val() > -10000000000 && newData.val() < 10000000000" },
+            "sum": { ".validate": "newData.isNumber() && newData.val() > -10000000000 && newData.val() < 10000000000" },
+            "outAmt": { ".validate": "newData.isNumber() && newData.val() > -10000000000 && newData.val() < 10000000000" },
+            "ok": { ".validate": "newData.isBoolean()" },
+            "close": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)" },
+            "pages": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000" },
+            "okN": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "diffN": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "billedN": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "outN": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "preN": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "$other": { ".validate": false }
+          },
           "$other": { ".validate": false }
         }
       },

@@ -1510,7 +1510,7 @@ export function startOfficeApp(main, me) {
      「請求まだ」の納品書が、はじめから全部チェックされて出る。請求書の合計が同じなら、ボタン1つで全部「請求ずみ」。
      ちがうときだけ、手がかり（ちがいと同じ金額の納品書・ほかの月の同じ金額の納品書・金額でさがす）を出す。請求ずみは納品書ごと（chumon.js billSlips） */
   const bulk = { sup: "", month: "", pick: {}, amt: {}, totalManual: false, armed: false, done: "", find: "", extra: new Set(), total: "", no: "", date: "",   // extra＝この請求書に足した、ほかの月の納品書
-    ai: null, aiBusy: false, aiStep: "", aiErr: "" };   // ai＝AI で読んだ請求書と、合わせた結果（11/20）
+    ai: null, aiBusy: false, aiStep: "", aiErr: "", after: null };   // after＝請求ずみにしたあと（つぎの月は「○月分を見る」を押すまで出さない。12/2）   // ai＝AI で読んだ請求書と、合わせた結果（11/20）
   const supName = id => ((st.sups || {})[id] || {}).name || ((st.orders || []).find(o => o.supplier === id) || {}).supplierName || id;
   /** その材料屋の「請求まだ」：納品書ごと（slips）と、納品書がない注文（bare）。key＝"注文/納品書"（納品書がない注文は "注文/-"） */
   function unbilledOf(sid) {
@@ -1561,13 +1561,33 @@ export function startOfficeApp(main, me) {
     const cur = p => byKey.get(p.x.key);
     const ok = a.res.ok.filter(cur), diff = a.res.diff.filter(cur), none = a.res.notOnInv.map(x => byKey.get(x.key)).filter(Boolean);
     const chk = a.chk, inv = a.inv;
-    const head = [inv.supplier, inv.closeDate ? `${inv.closeDate.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, "$1/$2/$3")} 締め` : "", inv.invoiceNo ? `No.${inv.invoiceNo}` : ""].filter(Boolean).join("・");
+    const dTxt = s => s.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, "$1/$2/$3");
+    const mTxt = a.invMonth ? `${Number(a.invMonth.slice(5))}月分・` : "";
+    const head = [inv.supplier, a.close ? `${mTxt}${dTxt(a.close)} 締め${a.closeGuess ? "（締め日は請求書から読めなかったので、明細の日付から決めました）" : ""}` : "", inv.invoiceNo ? `No.${inv.invoiceNo}` : ""].filter(Boolean).join("・");
+    const sumOf = l => l.reduce((t, v) => t + (Number(v.amount) || 0), 0);
+    const billedAmt = (a.res.billed || []).reduce((t, p) => t + (Number(p.v.amount) || 0), 0);
+    const okNow = ok.filter(p => bulk.pick[p.x.key]).length;
+    // ウ（12/2）：御買上額が読めない・合わないときは、チェックを入れない（11/20 持ち主）。合う納品書に、まとめてチェックを入れるボタン
+    const okBtn = ok.length && okNow < ok.length ? ` <button type="button" class="btn" data-bokall>合う ${ok.length}枚にチェックを入れる</button>` : "";
     const sum = !inv.isInvoice
       ? `<p>請求書ではないようです（AI：${esc(inv.kind || "わからない")}）。チェックは入れていません。</p>`
       : chk.ok
         ? `<p>御買上額（税抜）<b>${yen(chk.kaiage)}円</b>・明細を足すと <b>${yen(chk.sum)}円</b>：合っています。</p>`
-        : `<p>${chk.kaiage == null ? "御買上額（税抜）が読めませんでした" : `御買上額（税抜）<b>${yen(chk.kaiage)}円</b>`}・明細を足すと <b>${yen(chk.sum)}円</b>：合いません。</p>
-           <p>AI の読みまちがいかもしれません。チェックは入れていません。請求書を見ながら、1つずつチェックしてください。</p>`;
+        : chk.kaiage == null
+          ? `<p>御買上額（税抜）が読めませんでした（明細を足すと <b>${yen(chk.sum)}円</b>）。</p>
+             <p>読みまちがいかもしれないので、チェックは入れていません。請求書を見ながら、合う納品書にチェックを入れてください。${okBtn}</p>`
+          : `<p>御買上額（税抜）<b>${yen(chk.kaiage)}円</b>・明細を足すと <b>${yen(chk.sum)}円</b>：合いません。</p>
+             <p>AI の読みまちがいかもしれません。チェックは入れていません。請求書を見ながら、1つずつチェックしてください。${okBtn}</p>`;
+    // ア（12/2）：この請求書の納品書が、アプリでどうなっているかのまとめ
+    const nTot = ok.length + diff.length + (a.res.billed || []).length + a.res.notInApp.length;
+    const pre = a.res.pre || [];
+    const already = !ok.length && !diff.length && (a.res.billed || []).length > 0;
+    const lines = [
+      ok.length ? `アプリの納品書と合う：<b>${ok.length}枚</b>・${yen(sumOf(ok.map(p => p.v)))}円（${okNow === ok.length ? "チェックを入れました" : okNow ? `${okNow}枚にチェック` : "チェックは入れていません"}）` : "",
+      diff.length ? `金額がちがう：<b>${diff.length}枚</b>（下で見て、チェックしてください）` : "",
+      (a.res.billed || []).length ? `もう請求ずみ：<b>${a.res.billed.length}枚</b>・${yen(billedAmt)}円` : "",
+      a.res.notInApp.length ? `アプリに納品書がない：<b>${a.res.notInApp.length}枚</b>・${yen(sumOf(a.res.notInApp))}円${pre.length ? `（うち ${pre.length}枚は ${md(a.first)} にアプリを使いはじめる前の分）` : ""}` : "",
+    ].filter(Boolean);
     const vline = v => `${v.date ? md(v.date) + "・" : ""}No.${v.no || "（番号なし）"}${v.chubans.length ? "・" + v.chubans.join("・") : ""}`;
     const sec = (title, n, body, hint = "") => `<h4 class="b-sub">${title}（${n}枚）</h4>${hint ? `<p class="hint">${hint}</p>` : ""}${n ? `<div class="brows">${body}</div>` : ""}`;
     return `
@@ -1578,6 +1598,11 @@ export function startOfficeApp(main, me) {
         ${inv.doubt && inv.doubt.length ? `<p class="bai-doubt">AI が読みにくかった所：${esc(inv.doubt.join("／"))}</p>` : ""}
         <p class="bai-run">${a.pages}ページを AI で ${a.calls}回に分けて読みました</p>
       </div>
+      ${nTot ? `<div class="bai-what">
+        ${already ? `<p class="okmsg">この請求書${mTxt ? `（${mTxt.replace("・", "")}）` : ""}の、アプリにある納品書（${a.res.billed.length}枚・${yen(billedAmt)}円）は、もう請求ずみです。チェックするものはありません。</p>` : ""}
+        <p class="lab">この請求書の納品書 ${nTot}枚</p><ul>${lines.map(s => `<li>${s}</li>`).join("")}</ul>
+        ${a.res.notInApp.length && !already && ok.length + diff.length ? `<p class="hint">アプリに納品書がない分は、チェックしなくてよいです。アプリにある納品書だけを請求ずみにします。</p>` : ""}
+      </div>` : ""}
       ${sec("合う", ok.length, ok.map(p => row(cur(p), `<span class="b-ok">請求書と合う（${yen(p.v.amount)}円）</span>`)).join(""), chk.ok ? "請求書の番号と金額が、アプリの納品書と合いました。はじめからチェックが入っています。" : "")}
       ${sec("金額がちがう", diff.length, diff.map(p => row(cur(p), `<span class="b-why2">請求書 ${yen(p.v.amount)}円・納品書 ${yen(cur(p).s ? cur(p).s.amount : cur(p).o.nouhin)}円</span>`)).join(""), diff.length ? "チェックすると、請求書の金額で請求ずみにします。" : "")}
       ${sec("請求書にない", none.length, none.map(x => row(x, '<span class="b-why2 mu">請求書にありません（来月の分かもしれません）</span>')).join(""))}
@@ -1599,23 +1624,49 @@ export function startOfficeApp(main, me) {
   /** 読んだ請求書を、いまえらんでいる材料屋の「請求まだ」の納品書と合わせて、チェック・金額・合計を入れる */
   function applyInvoice(r) {
     const u0 = unbilledOf(bulk.sup), ms = monthsOf(u0), inv = r.inv, chk = checkInvoice(inv);
-    if (inv.closeDate) { const m = billMonth(inv.closeDate, u0.d); if (ms.some(g => g.month === m)) bulk.month = m; }
+    // 締め日（12/2 菅機械「締日 31日」）：請求書から読めないときは、明細のいちばん新しい日付の月の締め日にする（材料屋の締め日で）
+    const isYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+    let close = isYmd(inv.closeDate) ? inv.closeDate : "", closeGuess = false;
+    if (!close) {
+      const ds = (inv.rows || []).map(x => x.date).filter(isYmd).sort();
+      if (ds.length) { close = billPeriod(billMonth(ds[ds.length - 1], u0.d), u0.d).to; closeGuess = true; }
+    }
+    // この請求書の月。いま「請求まだ」がない月（もう請求ずみにした月）でも、ほかの月の納品書とはくらべない（12/2：10月分をもう一度読むと、11月分の47枚が「請求書にない」と出た）
+    const invMonth = close ? billMonth(close, u0.d) : "";
+    if (invMonth && ms.some(g => g.month === invMonth)) bulk.month = invMonth;
     bulkPickMonth();
     const u = unbilledOf(bulk.sup);
-    const res = matchInvoice(invoiceSlips(inv.rows), u.slips, u.bare, bulk.month);
+    const res = matchInvoice(invoiceSlips(inv.rows), u.slips, u.bare, invMonth || bulk.month);
     // アプリの「請求まだ」に見つからない納品書のうち、前に請求ずみにしたもの（「請求が来た」・まとめて請求）は「もう請求ずみ」に分ける（11/20 持ち主）
     const b = billedOf(bulk.sup), again = matchInvoice(res.notInApp, b.slips, b.bare, "");
     res.billed = [...again.ok, ...again.diff]; res.notInApp = again.notInApp;
+    // アプリを使う前の分（12/2）：この材料屋の、アプリでいちばん古い注文の日より前の日付の納品書
+    const t0 = Math.min(...(st.orders || []).filter(o => o.supplier === bulk.sup && o.orderedAt).map(o => o.orderedAt));
+    const first = Number.isFinite(t0) ? (d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`)(new Date(t0)) : "";
+    res.pre = res.notInApp.filter(v => first && v.date && v.date < first);
     bulk.pick = {};
     for (const p of [...res.ok, ...res.diff]) { if (p.x.s && p.x.month !== bulk.month) bulk.extra.add(p.x.key); bulk.amt[p.x.key] = yen(p.v.amount); }
     if (inv.isInvoice && chk.ok) for (const p of res.ok) bulk.pick[p.x.key] = true;
     if (chk.kaiage != null) { bulk.totalManual = true; bulk.total = yen(chk.kaiage); }
     if (inv.invoiceNo) bulk.no = String(inv.invoiceNo).slice(0, 40);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(inv.closeDate || "")) bulk.date = inv.closeDate;
+    if (close) bulk.date = close;
+    bulk.after = null;
     const sm = inv.supplier ? matchSupplier(inv.supplier, Object.entries(st.sups || {})) : { id: "" };
     const supWarn = sm.id && sm.id !== bulk.sup ? `請求書の会社は「${inv.supplier}」です。えらんでいる材料屋（${supName(bulk.sup)}）とちがうようです。`
       : inv.supplier && !sm.id ? `請求書の会社「${inv.supplier}」が、⚙ 設定の材料屋に見つかりませんでした。材料屋がちがわないか見てください。` : "";
-    bulk.ai = { inv, chk, res, pages: r.pages, calls: r.calls, supWarn };
+    bulk.ai = { inv, chk, res, pages: r.pages, calls: r.calls, supWarn, close, closeGuess, invMonth, first };
+  }
+  /** AI で読んだ請求書の、アプリの外の分（12/2）：アプリに納品書がない分と、もう請求ずみの分の金額（請求書の合計とのちがいが、これと同じなら止めない） */
+  const invOutside = a => !a ? 0 : Math.round(a.res.notInApp.reduce((t, v) => t + (Number(v.amount) || 0), 0) + (a.res.billed || []).reduce((t, p) => t + (Number(p.v.amount) || 0), 0));
+  /** 請求の記録に残す、AI で読んだまとめ（12/2 カ） */
+  function invAiRecord(a) {
+    if (!a) return null;
+    const sumOf = l => Math.round(l.reduce((t, v) => t + (Number(v.amount) || 0), 0));
+    const x = { sum: a.chk.sum, ok: !!(a.inv.isInvoice && a.chk.ok), pages: a.pages, okN: a.res.ok.length, diffN: a.res.diff.length, billedN: (a.res.billed || []).length,
+      outN: a.res.notInApp.length, outAmt: sumOf(a.res.notInApp), preN: (a.res.pre || []).length };
+    if (a.chk.kaiage != null) x.kaiage = a.chk.kaiage;
+    if (a.close) x.close = a.close;
+    return x;
   }
   async function bulkReadInv(files) {
     bulk.aiBusy = true; bulk.aiErr = ""; bulk.aiStep = "請求書を絵にしています…"; bulk.done = "";
@@ -1669,7 +1720,12 @@ export function startOfficeApp(main, me) {
         </div>
         ${u ? `<p class="hint">締め日は ⚙ 設定 → 材料屋 で変えられます。どの月の分かは、納品書の日付で決めています。</p>` : ""}
         ${u ? invAiHTML() : ""}
-        ${u && (rows.length || u.bare.length || bulk.ai) ? `
+        ${u && bulk.after ? `<div class="block b-after">
+            ${ms.length ? `<p>${esc(supName(bulk.sup))} の「請求まだ」の納品書は、${ms.map(g => `${Number(g.month.slice(5))}月分 ${g.n}枚`).join("・")} あります。</p>
+              <button type="button" class="btn" data-bnext>${esc(monthName(ms.find(g => g.month === bulk.month) || ms[0]))}を見る</button>`
+              : `<p>${esc(supName(bulk.sup))} の「請求まだ」の納品書は、もうありません。</p>`}
+          </div>` : ""}
+        ${u && !bulk.after && (rows.length || u.bare.length || bulk.ai) ? `
           <div class="block">
             ${bulk.ai ? invResultHTML(u, row) : `<h3>${bulk.month ? esc(monthName(ms.find(g => g.month === bulk.month) || { month: bulk.month, ...billPeriod(bulk.month, u.d) })) + "の納品書" : "納品書"}（${rows.length}枚）</h3>
             <div class="brows">${rows.map(x => row(x)).join("")}</div>`}
@@ -1712,7 +1768,13 @@ export function startOfficeApp(main, me) {
     const mark = (x, cls, why) => { const r = w.querySelector(`.brow[data-bk="${CSS.escape(x.key)}"]`); if (!r) return false; r.classList.add(cls); if (why) { const y = r.querySelector(".b-why"); y.textContent = why; y.hidden = false; } return true; };
     const same = (x, n) => amtOf(x) != null && Math.round(amtOf(x)) === Math.round(n);
     const mName = m => `${Number(String(m).slice(5))}月分`;
-    if (gap) {
+    // イ（12/2）：AI で読んだ請求書で、ちがいが「アプリに納品書がない分（＋もう請求ずみの分）」と同じなら、まちがいではないので止めない
+    const outOk = !!bulk.ai && picked.length > 0 && gap > 0 && gap === invOutside(bulk.ai);
+    bulk.outOk = outOk;
+    if (outOk) {
+      const bN = (bulk.ai.res.billed || []).length;
+      diff.innerHTML = `<p class="b-outok">請求書の合計とのちがい ${yen(gap)}円 は、この請求書の「アプリに納品書がない」分${bN ? "と「もう請求ずみ」の分" : ""}の合計と同じです。このまま、えらんだ納品書を請求ずみにできます。</p>`;
+    } else if (gap) {
       const g = Math.abs(gap), notes = [];
       if (gap < 0) {   // 請求書のほうが少ない：えらんだ中に、請求書にない納品書があるかも
         const hit = picked.filter(x => same(x, g));
@@ -1741,7 +1803,7 @@ export function startOfficeApp(main, me) {
       found.hidden = false;
     } else found.hidden = true;
     const go = w.querySelector("#bGo");
-    go.textContent = bulk.armed ? "ちがいのまま請求ずみにする（もう一度押す）" : `えらんだ ${picked.length}件を請求ずみにする`;
+    go.textContent = bulk.armed ? "ちがいのまま請求ずみにする（もう一度押す）" : outOk ? `アプリにある ${picked.length}件を請求ずみにする` : `えらんだ ${picked.length}件を請求ずみにする`;
     go.disabled = !picked.length;
   }
 
@@ -1759,7 +1821,7 @@ export function startOfficeApp(main, me) {
         if (e.target.id === "bSup" || e.target.id === "bMonth") {
           // 材料屋・月をえらんだら、その月の「請求まだ」の納品書を全部えらぶ（金額は納品書の金額から）
           if (e.target.id === "bSup") { bulk.sup = e.target.value; bulk.month = ""; } else bulk.month = e.target.value;
-          bulk.done = ""; bulk.ai = null; bulk.aiErr = "";   // 材料屋・月を変えたら、AI で読んだ結果はけす（11/20）
+          bulk.done = ""; bulk.ai = null; bulk.aiErr = ""; bulk.after = null;   // 材料屋・月を変えたら、AI で読んだ結果はけす（11/20）
           bulkPickMonth();
           openBulk(true);
         } else if (e.target.dataset.bpick) {
@@ -1783,6 +1845,12 @@ export function startOfficeApp(main, me) {
       w.addEventListener("click", e => {
         const add = e.target.closest("[data-badd]");   // ほかの月の納品書を、この請求書に足す（11/19）
         if (add) { bulk.extra.add(add.dataset.badd); bulk.pick[add.dataset.badd] = true; bulk.armed = false; openBulk(true); return; }
+        if (e.target.closest("[data-bnext]")) { bulk.after = null; bulk.done = ""; bulkPickMonth(); openBulk(true); return; }   // 請求ずみにしたあと「○月分を見る」（12/2）
+        if (e.target.closest("[data-bokall]") && bulk.ai) {   // 合う納品書に、まとめてチェック（12/2 ウ）
+          const keys = new Set([...unbilledOf(bulk.sup).slips, ...unbilledOf(bulk.sup).bare].map(x => x.key));
+          bulk.ai.res.ok.filter(p => keys.has(p.x.key)).forEach(p => { bulk.pick[p.x.key] = true; });
+          bulk.armed = false; openBulk(true); return;
+        }
         if (e.target.id === "bInvBtn") { w.querySelector("#bInvFile").click(); return; }
         if (e.target.id === "bInvClear") { bulk.ai = null; bulk.aiErr = ""; bulkPickMonth(); openBulk(true); return; }
         if (e.target.id === "bGo") bulkGo(w, e.target).catch(ex => { w.querySelector("#bErr").textContent = errorText(ex); e.target.disabled = false; bulkCalc(w); });
@@ -1807,15 +1875,24 @@ export function startOfficeApp(main, me) {
     const total = toPrice(w.querySelector("#bTotal").value);
     if (total == null) { err.textContent = "請求書の合計を入れてください"; return; }
     const sum = picks.reduce((s, x) => s + x.amount, 0);
-    if (Math.round(total) !== sum && !bulk.armed) { bulk.armed = true; bulkCalc(w); return; }   // ちがうときは、もう一度押してもらう
+    // ちがうときは、もう一度押してもらう。ただし AI で読んだ請求書で、ちがいが「アプリに納品書がない分」と同じなら止めない（12/2 イ）
+    const outOk = !!bulk.ai && Math.round(total) - sum > 0 && Math.round(total) - sum === invOutside(bulk.ai);
+    if (Math.round(total) !== sum && !bulk.armed && !outOk) { bulk.armed = true; bulkCalc(w); return; }
     btn.disabled = true;
     btn.textContent = "しまっています…";
-    const per = bulk.month ? billPeriod(bulk.month, u.d) : {};
-    await billSlips(sup, picks, { no: w.querySelector("#bNo").value.trim(), date: w.querySelector("#bDate").value || ymd(0), total: Math.round(total), month: bulk.month, from: per.from, to: per.to }, me);
-    bulk.done = `${sup.name}${bulk.month ? ` の ${Number(bulk.month.slice(5))}月分` : ""}：${main}件を請求ずみにしました（合計 ${yen(sum)}円）${picks.length > main ? `。まとめて入っていた注文 ${picks.length - main}件も、いっしょに請求ずみにしました` : ""}`;
+    // 請求書の月：AI で読んだときは請求書の締め日の月（12/2：いま「請求まだ」がない月の請求書もあるので）
+    const month = (bulk.ai && bulk.ai.invMonth) || bulk.month;
+    const per = month ? billPeriod(month, u.d) : {};
+    const aiRec = invAiRecord(bulk.ai), out = bulk.ai ? { n: bulk.ai.res.notInApp.length, amt: Math.round(bulk.ai.res.notInApp.reduce((t, v) => t + (Number(v.amount) || 0), 0)), pre: (bulk.ai.res.pre || []).length, first: bulk.ai.first } : null;
+    await billSlips(sup, picks, { no: w.querySelector("#bNo").value.trim(), date: w.querySelector("#bDate").value || ymd(0), total: Math.round(total), month, from: per.from, to: per.to, ai: aiRec }, me);
+    // エ（12/2）：したことを大きく出したままにする。のこり（アプリにない分）も書く。つぎの月には、自動でうつらない（全部にチェックが入って、まだ残っているように見えた）
+    bulk.done = `${sup.name}${month ? ` の ${Number(month.slice(5))}月分` : ""}：${main}件を請求ずみにしました（合計 ${yen(sum)}円）${picks.length > main ? `。まとめて入っていた注文 ${picks.length - main}件も、いっしょに請求ずみにしました` : ""}` +
+      (out && out.n ? `。この請求書の、のこり ${out.n}枚（${yen(out.amt)}円）は、アプリに納品書がない分です${out.pre === out.n && out.first ? `（${md(out.first)} にアプリを使いはじめる前の分）` : ""}` : "");
     bulk.month = ""; bulk.no = ""; bulk.date = ""; bulk.ai = null;
-    bulkPickMonth();   // のこりがあれば、つぎの月を出す
-    toast(bulk.done);
+    bulkPickMonth();
+    bulk.pick = {};   // つぎの月の納品書は、「つぎの月を見る」を押すまでチェックしない
+    bulk.after = true;
+    toast(`${main}件を請求ずみにしました`);
     openBulk();
   }
 
@@ -1907,7 +1984,7 @@ export function startOfficeApp(main, me) {
     else if (d.open) navGo(() => openOrder(d.open));
     else if (d.quote) navGo(() => openQuote(d.quote));
     else if (t.id === "mitsuBtn") navGo(() => openMitsuForm(null));   // 見積依頼を作る（10/15）
-    else if (t.id === "billBtn") navGo(() => { bulk.done = ""; openBulk(); });
+    else if (t.id === "billBtn") navGo(() => { bulk.done = ""; bulk.after = null; openBulk(); });
     else if (t.id === "impBtn") navGo(() => { st.sheet = { kind: "form" }; openImport({ sups: st.sups, getOrders: () => st.orders, me }); });
     else if (t.id === "kakouBtn") {   // 加工品の注文（図面つき）（10/15）
       navGo(() => { st.sheet = { kind: "form" }; openKakouOrder({ sups: st.sups, places: st.places, units: unitsList(), me, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); waitOpen(id); } }); });

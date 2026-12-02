@@ -718,6 +718,13 @@ ul.plain{margin:0;padding-left:1.2em}
 .bai-sum.bad{border-color:var(--danger);color:var(--danger);font-weight:700}
 .bai-head{font-weight:800}
 .bai-doubt,.bai-run{font-size:12px;color:var(--muted);font-weight:500}
+/* 読んだ請求書の納品書のまとめ・請求ずみにしたあと（12/2） */
+.bai-what{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;font-size:14px;background:var(--surface)}
+.bai-what ul{margin:4px 0 0;padding-left:1.2em}
+.bai-what li{margin:2px 0}
+.bai-sum .btn{margin-top:6px}
+.b-outok{color:var(--blue);font-weight:700}
+.b-after{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .b-ok{font-size:12px;font-weight:700;color:var(--blue)}
 .b-why2{font-size:12px;font-weight:700;color:var(--amber)}
 .b-why2.mu{color:var(--muted)}

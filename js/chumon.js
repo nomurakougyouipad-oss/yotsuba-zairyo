@@ -682,6 +682,7 @@ export async function billSlips(sup, picks, inv, me) {
   upd[`zairyo/invoices/${iid}`] = {
     sup: sup.id, supName: sup.name, no: inv.no || "", date: inv.date, total: Math.round(inv.total), sum: Object.values(orders).reduce((t, x) => t + x, 0),
     orders, slips, month: inv.month || "", from: inv.from || "", to: inv.to || "", at: serverTimestamp(), by: me.name,
+    ...(inv.ai ? { ai: inv.ai } : {}),   // AI で読んだ請求書のまとめ（御買上額・明細の合計・合ったか・アプリにない枚数と金額。12/2）
   };
   if (!Object.keys(slips).length) delete upd[`zairyo/invoices/${iid}`].slips;
   ["month", "from", "to"].forEach(k => { if (!upd[`zairyo/invoices/${iid}`][k]) delete upd[`zairyo/invoices/${iid}`][k]; });
