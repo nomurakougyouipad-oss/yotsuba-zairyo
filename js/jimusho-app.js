@@ -1581,7 +1581,7 @@ export function startOfficeApp(main, me) {
     // ア（12/2）：この請求書の納品書が、アプリでどうなっているかのまとめ
     const nTot = ok.length + diff.length + (a.res.billed || []).length + a.res.notInApp.length;
     const pre = a.res.pre || [];
-    const already = !ok.length && !diff.length && (a.res.billed || []).length > 0;
+    const already = invAlready(a);
     const lines = [
       ok.length ? `アプリの納品書と合う：<b>${ok.length}枚</b>・${yen(sumOf(ok.map(p => p.v)))}円（${okNow === ok.length ? "チェックを入れました" : okNow ? `${okNow}枚にチェック` : "チェックは入れていません"}）` : "",
       diff.length ? `金額がちがう：<b>${diff.length}枚</b>（下で見て、チェックしてください）` : "",
@@ -1595,8 +1595,9 @@ export function startOfficeApp(main, me) {
         <p class="bai-head">請求書：${esc(head || "（会社・締め日が読めませんでした）")}</p>
         ${sum}
         ${a.supWarn ? `<p>${esc(a.supWarn)}</p>` : ""}
-        ${inv.doubt && inv.doubt.length ? `<p class="bai-doubt">AI が読みにくかった所：${esc(inv.doubt.join("／"))}</p>` : ""}
-        <p class="bai-run">${a.pages}ページを AI で ${a.calls}回に分けて読みました</p>
+        <details class="bai-more"><summary>くわしく</summary>
+          ${inv.doubt && inv.doubt.length ? `<p class="bai-doubt">AI が読みにくかった所：${esc(inv.doubt.join("／"))}</p>` : ""}
+          <p class="bai-run">${a.pages}ページを AI で ${a.calls}回に分けて読みました</p></details>
       </div>
       ${nTot ? `<div class="bai-what">
         ${already ? `<p class="okmsg">この請求書${mTxt ? `（${mTxt.replace("・", "")}）` : ""}の、アプリにある納品書（${a.res.billed.length}枚・${yen(billedAmt)}円）は、もう請求ずみです。チェックするものはありません。</p>` : ""}
@@ -1657,6 +1658,8 @@ export function startOfficeApp(main, me) {
     bulk.ai = { inv, chk, res, pages: r.pages, calls: r.calls, supWarn, close, closeGuess, invMonth, first };
   }
   /** AI で読んだ請求書の、アプリの外の分（12/2）：アプリに納品書がない分と、もう請求ずみの分の金額（請求書の合計とのちがいが、これと同じなら止めない） */
+  /** もう請求ずみの請求書か（12/3）：アプリにある納品書が全部「もう請求ずみ」で、チェックするもの（合う・金額がちがう）がない */
+  const invAlready = a => !!a && !a.res.ok.length && !a.res.diff.length && (a.res.billed || []).length > 0;
   const invOutside = a => !a ? 0 : Math.round(a.res.notInApp.reduce((t, v) => t + (Number(v.amount) || 0), 0) + (a.res.billed || []).reduce((t, p) => t + (Number(p.v.amount) || 0), 0));
   /** 請求の記録に残す、AI で読んだまとめ（12/2 カ） */
   function invAiRecord(a) {
@@ -1729,13 +1732,13 @@ export function startOfficeApp(main, me) {
           <div class="block">
             ${bulk.ai ? invResultHTML(u, row) : `<h3>${bulk.month ? esc(monthName(ms.find(g => g.month === bulk.month) || { month: bulk.month, ...billPeriod(bulk.month, u.d) })) + "の納品書" : "納品書"}（${rows.length}枚）</h3>
             <div class="brows">${rows.map(x => row(x)).join("")}</div>`}
-            ${bare.length ? `<h4 class="b-sub">納品書がない注文（${bare.length}件）</h4>
+            ${bare.length && !invAlready(bulk.ai) ? `<h4 class="b-sub">納品書がない注文（${bare.length}件）</h4>
               <p class="hint">納品書の金額が入っていない注文です。この請求書に入っていれば、金額を入れてチェックしてください。</p>
               <div class="brows">${bare.map(x => row(x)).join("")}</div>` : ""}
-            <p class="ptotal"><span id="bCount"></span><span class="money" id="bSum"></span><span>円</span></p>
-            <p class="hint">金額のはじめは、納品書の金額です。請求書とちがう納品書は、直してください。</p>
+            ${invAlready(bulk.ai) ? "" : `<p class="ptotal"><span id="bCount"></span><span class="money" id="bSum"></span><span>円</span></p>
+            <p class="hint">金額のはじめは、納品書の金額です。請求書とちがう納品書は、直してください。</p>`}
           </div>
-          <div class="block">
+          ${invAlready(bulk.ai) ? "" : `<div class="block">
             <div class="ptotal"><label for="bTotal">請求書の合計（税抜）</label><div class="yen-in"><input id="bTotal" class="inp" inputmode="numeric" placeholder="0" value="${esc(bulk.totalManual ? bulk.total : "")}"><span>円</span></div></div>
             <div class="two">
               <div class="field"><label for="bNo">請求書の番号（あれば）</label><input id="bNo" class="inp" maxlength="40" autocomplete="off" value="${esc(bulk.no)}"></div>
@@ -1747,7 +1750,7 @@ export function startOfficeApp(main, me) {
             <p class="hint" id="bFound" hidden></p>
             <p class="err" id="bErr"></p>
             <button type="button" class="btn primary big full" id="bGo">請求ずみにする</button>
-          </div>` : ""}
+          </div>`}` : ""}
       </div>`;
   }
 
