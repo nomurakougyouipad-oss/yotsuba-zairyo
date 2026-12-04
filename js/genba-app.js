@@ -31,6 +31,9 @@ function progress(r, os = []) {
   const act = os.filter(o => o.status !== "cancelled");
   // 品物を全部「注文しない」にした依頼（11/10。事務所が、ほかで手配したときなど）
   const all = Object.values(r.lines || {}), skipped = all.filter(l => l && l.skip).length;
+  // 工場の在庫から全部出した品物（12/4）：注文はしない。現場が伊予工場に取りに来る
+  const stocked = all.filter(l => l && l.stock && Number(l.stock.qty) >= Number(l.qty)).length;
+  if (!act.length && stocked && stocked + skipped === all.length) return { step: 3, label: zkPickup(all.find(l => l && l.stock)) };
   if (!act.length) return skipped && skipped === all.length ? { step: 2, label: "事務所：注文しないにした" } : { step: 1, label: "事務所で確認中" };
   const names = [...new Set(act.map(o => o.supplierName))].join("・");
   const orderedAt = Math.min(...act.map(o => o.orderedAt || Infinity));
@@ -39,16 +42,26 @@ function progress(r, os = []) {
   if (r.status === "ordered" && arrived.length === act.length) {
     // 届け先：事務所が注文のときに変えた（手で書いた所も。11/27）ら、その届け先。注文ごとにちがえば依頼の届け先
     const pls = [...new Set(arrived.map(o => o.basho || r.basho || ""))];
-    return { step: 3, label: `届いた（${(pls.length === 1 ? pls[0] : r.basho) || "届け先"}）`, orderedAt, arrivedAt: Math.max(...arrived.map(o => o.arrivedAt || 0)) };
+    return { step: 3, label: `届いた（${(pls.length === 1 ? pls[0] : r.basho) || "届け先"}）${all.some(l => l && l.stock && Number(l.stock.qty) > 0) ? `・在庫の分は${zkPlace(all.find(l => l && l.stock && Number(l.stock.qty) > 0))}に取りに来てください` : ""}`, orderedAt, arrivedAt: Math.max(...arrived.map(o => o.arrivedAt || 0)) };
   }
   const label = r.status !== "ordered" ? "一部を注文した" : arrived.length ? "一部が届いた" : "事務所が注文した";
   // 材料屋がアプリで受けた注文は「○日に届く予定」（2回目・2-3）。いくつもあるときは、いちばんおそい日
   const plans = act.filter(o => deliverPlan(o)).map(o => o.deliverDate).sort();
   return { step: 2, label: `${label}（${names}）${plans.length ? `・${kibouText(plans[plans.length - 1])} 届く予定` : ""}`, orderedAt };
 }
+/** 工場の在庫から出した品物（12/4 持ち主：現場が伊予工場に取りに来る）。どこの工場かは、品物の「在庫から」の印の place（届け先の一覧の番号） */
+const ZK_PLACES = { p1: "松前工場", p2: "伊予工場", p3: "東方工場" };
+const zkPlace = l => ZK_PLACES[(l && l.stock && l.stock.place) || "p2"] || "工場";
+const zkPickup = l => `工場の在庫から出します（${zkPlace(l)}に取りに来てください）`;
 /** 品物ごとのようす */
 function lineStatus(l, os, r) {
   if (l.skip) return { cls: "s0", text: `事務所：注文しない${l.skip.why ? `（${l.skip.why}）` : ""}` };   // 11/10
+  const zs = l.stock && Number(l.stock.qty) > 0 ? l.stock : null;
+  if (zs && Number(zs.qty) >= Number(l.qty)) return { cls: "s3", text: zkPickup(l) };
+  if (zs) {   // 一部だけ在庫から：在庫の分と、のこりの注文のようす
+    const b = lineStatus({ ...l, stock: null, qty: Number(l.qty) - Number(zs.qty) }, os, r);
+    return { cls: b.cls, text: `在庫から ${fmtQty(zs.qty)}${l.unit}（${zkPlace(l)}に取りに来てください）・のこり ${fmtQty(Number(l.qty) - Number(zs.qty))}${l.unit}：${b.text}` };
+  }
   const o = l.orderId && os.find(x => x.id === l.orderId && x.status !== "cancelled");
   if (!o) return { cls: "s1", text: "事務所で確認中" };
   if (o.status === "arrived" || o.status === "billed") return { cls: "s3", text: `届いた（${o.basho || r.basho || "届け先"}）` };   // 注文の届け先（事務所が変えたら、その届け先。11/27）

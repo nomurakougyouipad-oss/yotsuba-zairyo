@@ -145,6 +145,83 @@
           "$other": { ".validate": false }
         }
       },
+      "zaiko": {
+        ".read": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
+        ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
+        "$place": {
+          ".validate": "$place.length <= 20",
+          "kotei": { ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{2}[0-9]{3}$/)" },
+          "tanaAt": { ".validate": "newData.isNumber()" },
+          "items": {
+            "$iid": {
+              ".validate": "$iid.length <= 40 && newData.hasChildren(['spec', 'unit', 'qty'])",
+              "spec": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300" },
+              "key": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "vals": { "$k": { ".validate": "$k.length <= 20 && newData.isString() && newData.val().length <= 200" } },
+              "unit": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10" },
+              "qty": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+              "min": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+              "at": { ".validate": "newData.isNumber()" },
+              "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
+              "lots": {
+                "$lot": {
+                  ".validate": "$lot.length <= 40 && newData.hasChildren(['qty', 'at'])",
+                  "qty": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+                  "qty0": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+                  "price": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000000" },
+                  "chuban": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "date": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "orderId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                  "line": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                  "slipNo": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                  "how": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "at": { ".validate": "newData.isNumber()" },
+                  "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
+                  "$other": { ".validate": false }
+                }
+              },
+              "$other": { ".validate": false }
+            }
+          },
+          "log": {
+            "$lid": {
+              ".validate": "$lid.length <= 40 && newData.hasChildren(['at', 'by', 'kind'])",
+              "at": { ".validate": "newData.isNumber()" },
+              "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
+              "role": { ".validate": "newData.isString() && newData.val().length <= 10" },
+              "kind": { ".validate": "newData.isString() && newData.val().matches(/^(in|out|back|fix|tana|add|min)$/)" },
+              "iid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "spec": { ".validate": "newData.isString() && newData.val().length <= 300" },
+              "unit": { ".validate": "newData.isString() && newData.val().length <= 10" },
+              "from": { ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() < 100000" },
+              "to": { ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() < 100000" },
+              "reason": { ".validate": "newData.isString() && newData.val().length <= 100" },
+              "chuban": { ".validate": "newData.isString() && newData.val().length <= 10" },
+              "kenmei": { ".validate": "newData.isString() && newData.val().length <= 100" },
+              "reqId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "lid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "orderId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "amount": { ".validate": "newData.isNumber() && newData.val() >= -1000000000 && newData.val() < 1000000000" },
+              "back": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "alloc": {
+                "$lot": {
+                  "q": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+                  "price": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000000" },
+                  "chuban": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "$other": { ".validate": false }
+                }
+              },
+              "orders": {
+                "use": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                "stock": { "$ch": { ".validate": "$ch.length <= 10 && newData.isString() && newData.val().length <= 40" } },
+                "$other": { ".validate": false }
+              },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        }
+      },
       "master": {
         ".read": "auth != null && (auth.token.zr_role == 'genba' || auth.token.zr_role == 'office') && root.child('zairyo/devices/' + auth.uid + '/role').val() == auth.token.zr_role",
         ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
@@ -273,6 +350,16 @@
               "link": { ".validate": "newData.isString() && newData.val().length <= 500 && newData.val().matches(/^https?:\\/\\/.+/)" },
               "supplier": { ".validate": "newData.isString() && newData.val().length <= 40" },
               "orderId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "stock": {
+                ".validate": "newData.hasChildren(['place', 'iid', 'qty', 'log'])",
+                "place": { ".validate": "newData.isString() && newData.val().length <= 20" },
+                "iid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                "qty": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= newData.parent().parent().child('qty').val()" },
+                "log": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
+                "at": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
+              },
               "skip": {
                 ".validate": "newData.hasChildren(['by', 'at'])",
                 "why": { ".validate": "newData.isString() && newData.val().length <= 100" },
@@ -576,7 +663,15 @@
           "invoiceId": { ".validate": "newData.isString() && newData.val().length <= 40" },
           "withSlip": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}\\/[A-Za-z0-9_-]{1,40}$/)" },
           "withAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
-          "kind": { ".validate": "newData.val() == 'kakou' || newData.val() == 'mekki' || newData.val() == 'mitsumori' || newData.val() == 'nouhin'" },
+          "kind": { ".validate": "newData.val() == 'kakou' || newData.val() == 'mekki' || newData.val() == 'mitsumori' || newData.val() == 'nouhin' || newData.val() == 'zaiko'" },
+          "zaiko": {
+            ".validate": "newData.hasChildren(['place', 'iid', 'log', 'side'])",
+            "place": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "iid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "log": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "side": { ".validate": "newData.val() == 'use' || newData.val() == 'stock'" },
+            "$other": { ".validate": false }
+          },
           "quoteId": { ".validate": "newData.isString() && newData.val().length <= 40" },
           "quoteTotal": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 1000000000" },
           "unsent": { ".validate": "newData.val() == true" },
@@ -652,6 +747,8 @@
               "azk": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
               "azkQty": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= newData.parent().child('qty').val()" },
               "azkDone": { ".validate": "data.val() == true && newData.val() == true" },
+              "zk": { ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 61" },
+              "zkDone": { ".validate": "newData.val() == true" },
               "$other": { ".validate": false }
             }
           },

@@ -130,7 +130,9 @@ export function draftOrder(r, supId, sup, lineIds, bashoText, az = {}, ex = {}) 
   const lines = {};
   for (const id of lineIds) {
     const l = r.lines[id];
-    lines[id] = { key: l.key || "", cat: l.cat || "", name: l.name || "", vals: l.vals || {}, spec: l.spec, note: l.note || "", qty: l.qty, unit: l.unit };
+    // 工場の在庫から一部を出した品物（12/4）は、のこりの数だけ注文する
+    const qty = l.stock && Number(l.stock.qty) > 0 ? Number(l.qty) - Number(l.stock.qty) : l.qty;
+    lines[id] = { key: l.key || "", cat: l.cat || "", name: l.name || "", vals: l.vals || {}, spec: l.spec, note: l.note || "", qty, unit: l.unit };
     if (l.photos) lines[id].photos = Object.values(l.photos);   // 写真・リンクも注文についていく
     if (l.link) lines[id].link = l.link;
     if (az[id]) Object.assign(lines[id], { azk: az[id].iid, azkQty: az[id].qty });
@@ -160,7 +162,7 @@ export async function placeOrder(r, draft, me) {
     upd[`zairyo/requests/${r.id}/lines/${id}/orderId`] = key;
   }
   // ほかに、まだ注文していない品物がなければ、依頼ぜんぶ注文した（「注文しない」にした品物は数えない。11/10）
-  const rest = Object.entries(r.lines || {}).filter(([id, l]) => !ids.includes(id) && !l.orderId && !l.skip);
+  const rest = Object.entries(r.lines || {}).filter(([id, l]) => !ids.includes(id) && !l.orderId && !l.skip && !(l.stock && Number(l.stock.qty) >= Number(l.qty)));   // 全部 工場の在庫から出した品物も済み（12/4）
   if (!rest.length) upd[`zairyo/requests/${r.id}/status`] = "ordered";
   await update(ref(db), upd);
   return key;

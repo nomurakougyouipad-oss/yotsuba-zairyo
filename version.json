@@ -1,5 +1,5 @@
 {
- "v": "ddc5b099d3",
+ "v": "bdd7e4d4d0",
  "files": [
   "js/ai-kurabe.js",
   "js/azukari.js",
@@ -34,6 +34,7 @@
   "js/tanomu.js",
   "js/touroku.js",
   "js/tsuuchi.js",
+  "js/zaiko.js",
   "js/zairyoya.js"
  ]
 }

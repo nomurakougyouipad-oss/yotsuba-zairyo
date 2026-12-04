@@ -25,6 +25,7 @@ import { slipFormHTML, wireSlipForm, readSlipForm } from "./kingaku.js";
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
+import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput } from "./basho.js";
@@ -235,6 +236,7 @@ export function startOfficeApp(main, me) {
           <button type="button" role="tab" data-view="mitsu">見積</button>
         </div>
         <input id="q" class="inp search" type="search" placeholder="注番・件名・品名・人でさがす" aria-label="さがす" autocomplete="off">
+        <button type="button" class="btn" id="zkBtn">工場の在庫</button>
         <button type="button" class="btn" id="azBtn" hidden>預かり</button>
         <button type="button" class="btn" id="setBtn">⚙ 設定</button>
       </div>
@@ -268,6 +270,8 @@ export function startOfficeApp(main, me) {
    *  （11/5 持ち主。請求ずみは、上の「請求ずみ」を押すか、さがすと出る） */
   const statusOk = o => (st.filter === "all" ? !(st.src && o.status === "billed" && !st.q.trim()) : o.status === st.filter);
   const liveOrders = () => (st.orders || []).filter(o => o.status !== "cancelled" && matchOrder(o) && srcOk(o));
+  /** 工場の在庫から出した分（材料費の記録。12/4）：「工事ごと」に出す（しぼりこみなし・納品書だけの注文を見ていないとき） */
+  const zkLive = () => (st.filter === "all" && !st.src ? (st.zkOrders || []).filter(o => o.status !== "cancelled" && matchOrder(o)) : []);
   /** 納品書から作った注文があるときだけ、一覧の上に出す（押すと、それだけの一覧。10/30）。
    *  まちがいの知らせに見えないように、目立つ色の帯にしないで1行の小さい字にする（11/5 事務員さんが心配した） */
   function srcBar() {
@@ -287,6 +291,10 @@ export function startOfficeApp(main, me) {
       box(`new${n ? " has" : ""}`, "var(--amber)", "現場からの新しい依頼", st.reqs ? n : "…", `data-newbox aria-pressed="${st.view === "irai"}"`) +
       // 見積の返事待ち（10/15）：押すと「見積」のタブ
       box(`new${qWait ? " has" : ""}`, "var(--amber)", "見積の返事待ち", st.quotes ? qWait : "…", `data-mitsubox aria-pressed="${st.view === "mitsu"}"`) +
+      // 工場の在庫（12/4）：残りが知らせる数より少ない品物があるとき・今月の棚卸しがまだのときだけ。押すと台帳
+      // 12/4：在庫がまだ1回も入っていないあいだ・在庫用に注文して届くのを待っている品物は出さない（js/zaiko.js lowItems・tanaDue）
+      (lowItems(zkZ(), st.orders, ZK_PLACE).length ? box("new has", "var(--amber)", "工場の在庫が少ない", lowItems(zkZ(), st.orders, ZK_PLACE).length, "data-zkbox") : "") +
+      (tanaDue(zkZ()) ? `<button type="button" class="box new has" data-zkbox style="--c:var(--amber)"><span class="lab">工場の在庫：今月の棚卸しがまだ</span><span class="num">！</span></button>` : "") +
       // 押すと、その注文だけの一覧（「注文ごと」）。もう一度押すと、しぼりこみをやめる
       ["wait", "arrived", "billed"].map(s => box("", ST[s].color, ST[s].label.replace("材料が", "材料が<wbr>").replace("・", "・<wbr>"),
         st.orders ? base.filter(o => o.status === s).length : "…",
@@ -342,7 +350,7 @@ export function startOfficeApp(main, me) {
     const l = (r.lines || {})[lid];
     if (!l || l.orderId || isCancelled(r)) return;
     const w = String(why || "").trim().slice(0, 100);
-    const rest = Object.entries(r.lines || {}).filter(([id, x]) => id !== lid && !x.orderId && !x.skip);
+    const rest = Object.entries(r.lines || {}).filter(([id, x]) => id !== lid && !x.orderId && !x.skip && !zkFull(x));
     const upd = { [`lines/${lid}/skip`]: { why: w, by: (me.name || "事務所").slice(0, 60), at: serverTimestamp() }, ...logEntry(r.id, `「${l.spec}」を注文しないにした${w ? `（${w}）` : ""}`) };
     if (!rest.length) upd.status = "ordered";
     await update(ref(db, `zairyo/requests/${r.id}`), upd);
@@ -458,7 +466,7 @@ export function startOfficeApp(main, me) {
     if (!st.orders) { list.innerHTML = '<p class="muted">読んでいます…</p>'; return; }
     const shown = sortOrders(liveOrders().filter(statusOk));
     const cxs = st.filter === "all" ? sortOrders((st.orders || []).filter(o => o.status === "cancelled" && matchOrder(o) && srcOk(o))) : [];
-    list.innerHTML = srcBar() + kojiItemsHTML() +
+    list.innerHTML = srcBar() + kojiItemsHTML() + zkKojiHTML() +
       (shown.length ? `<div class="ocards">${shown.map(orderCard).join("")}</div>` : '<p class="empty">あてはまる注文はありません。</p>') +
       (cxs.length ? `<details class="block hidbox" id="cxOrders"><summary>取り消した注文（${cxs.length}）</summary><div class="ocards">${cxs.map(orderCard).join("")}</div></details>` : "");
   }
@@ -479,29 +487,52 @@ export function startOfficeApp(main, me) {
           ${deliveredTable(rows, { sup: true, who: true, total })}</details></div>`;
   }
 
+  /** 注番でさがしたとき（工事のカードを押したとき）：その注番の「工場の在庫から」出した分（12/4）。在庫用の注番なら「在庫から出した分（−）」 */
+  function zkKojiHTML() {
+    const cb = st.q.trim().normalize("NFKC").toUpperCase();
+    if (!CHUBAN_RE.test(cb)) return "";
+    const os = (st.zkOrders || []).filter(o => o.status !== "cancelled" && o.chuban === cb).sort((a, b) => (b.orderedAt || 0) - (a.orderedAt || 0));
+    if (!os.length) return "";
+    const stockSide = os.every(o => o.zaiko && o.zaiko.side === "stock");
+    const total = os.reduce((t, o) => t + (cost(o) || 0), 0);
+    return `<div class="block koji-items zk-koji"><h3>${esc(cb)}：${stockSide ? "在庫から出した分（この注番からひいた金額）" : "工場の在庫から"}</h3>
+      <p class="hint">${stockSide ? "在庫から出して、使った工事の注番に入れた分です。この注番には、まだ使っていない在庫の金額が残ります。" : `${esc(ZK_PNAME[ZK_PLACE] || "工場")}の在庫から出した分です（材料屋には注文していません）。材料費は「単価×数」（先に買った分から）。`}</p>
+      <table class="mtbl"><thead><tr><th>出した日</th><th>品物</th><th>数</th><th>金額</th></tr></thead><tbody>
+      ${os.map(o => { const l = (o.lines || {}).l01 || {}; return `<tr><td>${esc(md(o.orderedAt))}</td><td>${esc(l.spec || "")}${stockSide ? ` <span class="hint">（${esc(String(o.kenmei || "").replace(/^在庫から出した分（|）$/g, ""))}）</span>` : ""}</td><td class="num">${esc(fmtQty(l.qty))}${esc(l.unit || "")}</td><td class="num">${cost(o) != null ? yen(cost(o)) + "円" : "金額まだ"}</td></tr>`; }).join("")}
+      </tbody><tfoot><tr><td colspan="3">合計</td><td class="num">${yen(total)}円</td></tr></tfoot></table></div>`;
+  }
+
   /* 工事（注番）ごと：注番ごとの注文の数。押すと、その注番の注文だけの一覧 */
   function drawKouji(list) {
     if (!st.orders) { list.innerHTML = '<p class="muted">読んでいます…</p>'; return; }
-    const groups = new Map();
+    const groups = new Map(), zkg = new Map();
     liveOrders().filter(statusOk).forEach(o => {
       if (!groups.has(o.chuban)) groups.set(o.chuban, []);
       groups.get(o.chuban).push(o);
     });
+    // 工場の在庫から出した分（12/4）：その注番の材料費に入れる（台帳と同じ）。在庫から出しただけの工事もカードにする
+    zkLive().forEach(o => { if (!groups.has(o.chuban)) groups.set(o.chuban, []); if (!zkg.has(o.chuban)) zkg.set(o.chuban, []); zkg.get(o.chuban).push(o); });
     if (!groups.size) { list.innerHTML = srcBar() + '<p class="empty">あてはまる工事はありません。</p>'; return; }
     const cards = [...groups.entries()].sort((a, b) => b[0].slice(2).localeCompare(a[0].slice(2)) || a[0].localeCompare(b[0])).map(([cb, os]) => {
+      const zk = zkg.get(cb) || [], zkUse = zk.filter(o => o.zaiko && o.zaiko.side === "use"), zkStock = zk.filter(o => o.zaiko && o.zaiko.side === "stock");
       const w = os.filter(o => o.status === "wait").length, a = os.filter(o => o.status === "arrived").length;
       const color = w ? "var(--amber)" : a ? "var(--blue)" : "var(--grey)";
-      const latest = os.reduce((x, o) => (o.orderedAt || 0) > (x.orderedAt || 0) ? o : x, os[0]);
-      const total = os.reduce((t, o) => t + (cost(o) || 0), 0), noAmt = os.filter(o => cost(o) == null).length;
+      const all = [...os, ...zk];
+      const base = os.length ? os : all;   // 件名は材料屋への注文から（在庫用の注番のカードが「在庫から出した分（…）」にならないように）
+      const latest = base.reduce((x, o) => (o.orderedAt || 0) > (x.orderedAt || 0) ? o : x, base[0]);
+      const total = all.reduce((t, o) => t + (cost(o) || 0), 0), noAmt = all.filter(o => cost(o) == null).length;
+      const zkUseAmt = zkUse.reduce((t, o) => t + (cost(o) || 0), 0), zkStockAmt = zkStock.reduce((t, o) => t + (cost(o) || 0), 0);
       const mekki = os.filter(o => o.kind === "mekki").reduce((t, o) => t + (cost(o) || 0), 0);   // めっき代（材料費に入っている。10/15）
       // 担当（工事の担当。11/4）：新しい注文の担当から。ちがう担当がいれば3人まで並べて、それより多ければ「ほか」。空なら出さない
       const tans = [...new Set(os.slice().sort((a, b) => (b.orderedAt || 0) - (a.orderedAt || 0)).map(o => (o.tantou || "").trim()).filter(Boolean))];
       return `
         <button type="button" class="kcard" data-kouji="${esc(cb)}" style="--c:${color}">
           <span class="kouji"><span class="chuban">${esc(cb)}</span><span class="kenmei">${esc(zenkana(latest.kenmei))}</span>${tans.length ? `<span class="ktan">担当 <b>${esc(tans.slice(0, 3).join("・"))}</b>${tans.length > 3 ? " ほか" : ""}</span>` : ""}</span>
-          <span class="kstats"><span>注文 <b>${os.length}</b> 件</span><span>材料がまだ届いていない <b>${w}</b></span><span>請求まだ <b>${a}</b></span></span>
+          <span class="kstats"><span>注文 <b>${os.length}</b> 件</span>${zkUse.length ? `<span>工場の在庫から <b>${zkUse.length}</b> 件</span>` : ""}<span>材料がまだ届いていない <b>${w}</b></span><span>請求まだ <b>${a}</b></span></span>
           <span class="kcost"><span class="lab">材料費</span><span><span class="num big">${yen(total)}</span><span class="yen">円</span></span>
             ${mekki ? `<span class="khint">うち めっき代 ${yen(mekki)}円</span>` : ""}
+            ${zkUse.length ? `<span class="khint zk-k">うち 工場の在庫から ${yen(zkUseAmt)}円</span>` : ""}
+            ${zkStock.length ? `<span class="khint zk-k">在庫から出した分 ${yen(zkStockAmt)}円（まだ使っていない在庫の金額が残ります）</span>` : ""}
             <span class="khint">${noAmt ? `金額が入っていない注文が ${noAmt} 件あります` : "全部の金額が入っています"}</span></span>
         </button>`;
     }).join("");
@@ -601,7 +632,7 @@ export function startOfficeApp(main, me) {
   function groupsOf(r) {
     const p = picksOf(r), m = new Map(), none = [];
     for (const [id, l] of Object.entries(r.lines || {})) {
-      if (l.orderId || l.skip) continue;
+      if (l.orderId || l.skip || zkFull(l)) continue;   // 全部 工場の在庫から出した品物（12/4）も、注文しない
       const s = p[id];
       if (!s || !st.sups || !st.sups[s]) { none.push(id); continue; }
       const kibou = kibOf(r, id), key = `${s}|${kibou}`;
@@ -663,17 +694,18 @@ export function startOfficeApp(main, me) {
           <button type="button" class="linkbtn muted" data-kibask="${esc(id)}">${kbChanged ? `希望日 ${esc(kibouText(kb))}（変える）` : "希望日を変える"}</button>
           <button type="button" class="linkbtn muted" data-skipask="${esc(id)}">注文しない…</button></div>`;
       const sup = cx ? ""
-        : l.orderId ? `<span class="done-sup">✓ 注文ずみ<br>${esc(o ? o.supplierName : "")}</span>`
+        : zkFull(l) ? `<span class="done-sup zk-sup">✓ 工場の在庫から<br>${esc(fmtQty(zkOf(l).qty))}${esc(l.unit)}</span><div class="lsub"><button type="button" class="linkbtn muted" data-zkback="${esc(id)}">在庫から出すをもどす</button></div>`
+        : l.orderId ? `<span class="done-sup">✓ 注文ずみ<br>${esc(o ? o.supplierName : "")}</span>${zkOf(l) ? `<span class="tag zk-tag">在庫から ${esc(fmtQty(zkOf(l).qty))}${esc(l.unit)}</span>` : ""}`
         : l.skip ? `<span class="skip-sup">注文しない${l.skip.why ? `<br><small>${esc(l.skip.why)}</small>` : ""}</span>
             <div class="lsub"><button type="button" class="linkbtn muted" data-unskip="${esc(id)}">もどす（注文する）</button></div>`
         : `<select class="inp" data-pick="${esc(id)}" aria-label="${esc(l.spec)} の材料屋">
             <option value="">材料屋をえらぶ</option>
             ${supList().map(([sid, s]) => `<option value="${esc(sid)}"${p[id] === sid ? " selected" : ""}>${esc(s.name)}</option>`).join("")}
-          </select>${small}`;
+          </select>${small}${zkRowHTML(r, id)}`;
       return `
-        <div class="lrow${cx ? "" : " has-sup"}${l.orderId ? " ordered" : ""}${l.skip ? " skipped" : ""}">
+        <div class="lrow${cx ? "" : " has-sup"}${l.orderId || zkFull(l) ? " ordered" : ""}${l.skip ? " skipped" : ""}">
           <div class="lspec">${catName(l.cat) ? `<span class="tag">${esc(catName(l.cat))}</span>` : ""}${esc(l.spec)}${l.note ? " " + esc(l.note) : ""}${kbChanged ? ` <span class="tag kib-tag">希望日 ${esc(kibouText(kb))}</span>` : ""}${lineAttach(l)}</div>
-          <div class="lqty"><span class="num">${esc(fmtQty(l.qty))}</span>${esc(l.unit)}</div>
+          <div class="lqty"><span class="num">${esc(fmtQty(l.qty))}</span>${esc(l.unit)}${zkOf(l) && !zkFull(l) ? `<small class="zk-qnote">在庫から ${esc(fmtQty(zkOf(l).qty))}・注文 ${esc(fmtQty(Number(l.qty) - Number(zkOf(l).qty)))}</small>` : ""}</div>
           ${cx ? "" : `<div class="lsup">${sup}</div>`}
           ${!cx && st.kibAsk === k ? kibAskHTML(r, id) : ""}${!cx && st.skipAsk === k ? skipAskHTML(r, id) : ""}
         </div>`;
@@ -726,6 +758,80 @@ export function startOfficeApp(main, me) {
   const azRestText = (l, q) => (q > Number(l.qty) ? "注文の数（" + fmtQty(l.qty) + l.unit + "）より多いです" : Number(l.qty) - q > 0 ? "のこり " + fmtQty(Number(l.qty) - q) + l.unit + "は 新しく用意" : "（全部 預かりから）");
   const azNum = v => { const n = parseFloat(String(v ?? "").normalize("NFKC").replace(/[,，\s]/g, "")); return Number.isFinite(n) ? n : null; };
   const azKey = (r, id) => r.id + "/" + id;
+
+  /* ---------- 工場の在庫（12/4 持ち主。台帳は js/zaiko.js） ----------
+     依頼の品物と同じ在庫の品物があれば「工場に在庫あり（残り○組）」と「在庫から出す」。出した分は材料屋に注文しない（のこりだけ注文）。
+     出した分の材料費は、使った工事の注番に「単価×数」（在庫用の注番からは同じ金額をひく）。現場は伊予工場に取りに来る */
+  const zkOf = l => (l && l.stock && Number(l.stock.qty) > 0 ? l.stock : null);
+  const zkFull = l => !!zkOf(l) && Number(zkOf(l).qty) >= Number(l.qty);
+  /** 材料屋に注文する分（在庫から出した数をひいた品物） */
+  const zkOpenLine = l => (zkOf(l) ? { ...l, qty: Number(l.qty) - Number(zkOf(l).qty) } : l);
+  const zkZ = () => (st.zaiko || {})[ZK_PLACE] || {};
+  const zkRestText = (l, q, left) => (!(q > 0) ? "数を入れてください" : q > left ? `在庫の残り（${fmtQty(left)}${l.unit}）より多いです`
+    : q > Number(l.qty) ? `依頼の数（${fmtQty(l.qty)}${l.unit}）より多いです` : q < Number(l.qty) ? `のこり ${fmtQty(Number(l.qty) - q)}${l.unit} は材料屋に注文` : "（全部 在庫から）");
+  function zkRowHTML(r, id) {
+    const l = r.lines[id], s = zkOf(l), k = `${r.id}/${id}`;
+    if (s) return ` <div class="azrow"><span class="tag zk-tag">工場の在庫から ${esc(fmtQty(s.qty))}${esc(l.unit)}（のこり ${esc(fmtQty(Number(l.qty) - Number(s.qty)))}${esc(l.unit)} は材料屋に注文）</span><button type="button" class="linkbtn muted" data-zkback="${esc(id)}">在庫から出すをもどす</button></div>`;
+    const m = zkMatch(zkZ(), l);
+    if (!m || !(Number(m[1].qty) > 0)) return "";
+    const left = Number(m[1].qty);
+    if (st.zkAsk !== k) return ` <div class="azrow"><span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）</span><button type="button" class="btn zk-want" data-zkask="${esc(id)}">在庫から出す</button></div>`;
+    const q0 = Math.min(Number(l.qty), left);
+    return ` <div class="lask zk-ask"><span class="lab">工場の在庫（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）から出す数。出した分は材料屋に注文しません（現場は${esc(ZK_PNAME[ZK_PLACE] || "工場")}に取りに来ます）</span>
+      <div class="azrow"><input class="inp az-q" data-zkq="${esc(id)}" inputmode="decimal" value="${esc(fmtQty(q0))}" aria-label="在庫から出す数"><span>${esc(l.unit)}</span>
+        <span class="hint" data-zkrest="${esc(id)}">${esc(zkRestText(l, q0, left))}</span></div>
+      <p class="err" data-zkerr role="alert"></p>
+      <div class="row"><button type="button" class="btn primary" data-zkyes="${esc(id)}">在庫から出す</button><button type="button" class="linkbtn muted" data-zkno>やめる</button></div></div>`;
+  }
+  /** 材料屋ごとのまとまりの品物に「工場に在庫あり」（まだ在庫から出していないとき。注文する前に気づけるように） */
+  function zkHintHTML(r, id) {
+    const l = r.lines[id];
+    if (zkOf(l)) return "";
+    const m = zkMatch(zkZ(), l);
+    return m && Number(m[1].qty) > 0 ? ` <span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(m[1].qty))}${esc(m[1].unit)}）：上の「在庫から出す」で出せます</span>` : "";
+  }
+  /** 依頼の品物を在庫から出す：在庫をへらして、材料費の記録を作り、依頼の品物に「在庫から ○組」の印。全部出して、ほかも済んだら依頼は済み */
+  async function zkOutReq(r, id, w, t) {
+    const l = r.lines[id], m = zkMatch(zkZ(), l), er = w.querySelector("[data-zkerr]");
+    const q = azNum((w.querySelector(`[data-zkq="${CSS.escape(id)}"]`) || {}).value);
+    if (!m) { er.textContent = "在庫の品物が見つかりません"; return; }
+    const left = Number(m[1].qty);
+    if (!(q > 0)) { er.textContent = "出す数を入れてください"; return; }
+    if (q > left) { er.textContent = `在庫の残り（${fmtQty(left)}${l.unit}）より多いです`; return; }
+    if (q > Number(l.qty)) { er.textContent = `依頼の数（${fmtQty(l.qty)}${l.unit}）より多いです`; return; }
+    t.disabled = true; t.textContent = "出しています…";
+    const p = `zairyo/requests/${r.id}`, full = q >= Number(l.qty);
+    const rest = Object.entries(r.lines || {}).filter(([k, x]) => k !== id && !x.orderId && !x.skip && !zkFull(x));
+    try {
+      const res = await stockOut({ place: ZK_PLACE, iid: m[0], q, to: { chuban: r.chuban, kenmei: r.kenmei, reqId: r.id, lid: id }, me, z: zkZ(), extra: logId => {
+        const ex = { [`${p}/lines/${id}/stock`]: { place: ZK_PLACE, iid: m[0], qty: q, log: logId, by: (me.name || "事務所").slice(0, 60), at: serverTimestamp() } };
+        for (const [k2, v] of Object.entries(logEntry(r.id, `「${l.spec}」を工場の在庫から ${fmtQty(q)}${l.unit} 出した`))) ex[`${p}/${k2}`] = v;
+        if (full && !rest.length) Object.assign(ex, { [`${p}/status`]: "ordered", [`${p}/ordered`]: true });
+        return ex;
+      } });
+      st.zkAsk = "";
+      toast(`工場の在庫から出しました（${fmtQty(q)}${l.unit}${res.amount != null ? `・${yen(res.amount)}円` : "・金額は単価が入ったら"}）${full ? "" : `。のこり ${fmtQty(Number(l.qty) - q)}${l.unit} は材料屋に注文してください`}`);
+    } catch (ex) { er.textContent = `出せませんでした（${errorText(ex)}）`; t.disabled = false; t.textContent = "在庫から出す"; return; }
+    openReq(r.id, true);
+  }
+  /** 在庫から出したのをもどす（在庫の数と材料費をもどして、依頼の品物の印を消す） */
+  async function zkBackReq(r, id, t) {
+    const l = r.lines[id], s = zkOf(l);
+    if (!s) return;
+    t.disabled = true;
+    const p = `zairyo/requests/${r.id}`, extra = { [`${p}/lines/${id}/stock`]: null };
+    for (const [k2, v] of Object.entries(logEntry(r.id, `「${l.spec}」の工場の在庫から出したのを、もどした`))) extra[`${p}/${k2}`] = v;
+    if (r.status === "ordered") extra[`${p}/status`] = "sent";
+    try { await stockBack({ place: s.place || ZK_PLACE, logId: s.log, z: (st.zaiko || {})[s.place || ZK_PLACE], me, extra }); toast("在庫から出したのを、もどしました"); }
+    catch (ex) { toast(`もどせませんでした（${errorText(ex)}）`); t.disabled = false; return; }
+    openReq(r.id, true);
+  }
+  /** 台帳を開く */
+  function openZk() {
+    st.sheet = { kind: "form" };
+    openZaiko({ place: ZK_PLACE, me, catalog: st.catalog, sups: st.sups, places: st.places, getOrders: () => st.orders, getReqs: () => st.reqs || [],
+      onOrder: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); waitOpen(id); } });
+  }
   /** 依頼から注文するときの「預かりにあり（残り○本）」＋「預かりから」＋数の欄 */
   function azRowHTML(r, sid, id) {
     const l = r.lines[id], m = azMatch(sid, l);
@@ -778,7 +884,7 @@ export function startOfficeApp(main, me) {
         if (s.send === "net") return `
           <div class="group">
             <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">ネットで買う</span>${kTag}<span class="hint g-n">${ids.length}点</span></div>
-            ${netLinesHTML(s, ids.map(id => r.lines[id]))}
+            ${netLinesHTML(s, ids.map(id => zkOpenLine(r.lines[id])))}
             <div class="row"><button type="button" class="btn" data-chuban="${esc(r.chuban)}">注番をコピー</button>
               <button type="button" class="btn primary" data-gorder="${K}">注文した</button></div>
             <p class="hint">お店のページで買ってから、「注文した」を押してください。注番は、お店の備考などの欄にはりつけておくと、あとで納品書と合わせやすくなります。</p>
@@ -787,8 +893,8 @@ export function startOfficeApp(main, me) {
         if (isAppSup(s)) return `
           <div class="group">
             <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">材料屋のアプリ</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}
-            <ul class="g-lines">${ids.map(id => { const l = r.lines[id], n = Object.keys(l.photos || {}).length;
-              return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}</li>`; }).join("")}</ul>
+            <ul class="g-lines">${ids.map(id => { const l = zkOpenLine(r.lines[id]), n = Object.keys(l.photos || {}).length;
+              return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}${zkHintHTML(r, id)}</li>`; }).join("")}</ul>
             ${note}
             <div class="row"><button type="button" class="btn primary" data-gapp="${K}">アプリに送る（注文する）</button>
               <button type="button" class="btn" data-gcopy="${K}">注文の文をコピー</button></div>
@@ -799,8 +905,8 @@ export function startOfficeApp(main, me) {
         return `
           <div class="group">
             <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">${esc(s.to || "御中")}</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}
-            <ul class="g-lines">${ids.map(id => { const l = r.lines[id], n = Object.keys(l.photos || {}).length;
-              return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚は別に送る</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}</li>`; }).join("")}</ul>
+            <ul class="g-lines">${ids.map(id => { const l = zkOpenLine(r.lines[id]), n = Object.keys(l.photos || {}).length;
+              return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚は別に送る</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}${zkHintHTML(r, id)}</li>`; }).join("")}</ul>
             ${note}
             <div class="row"><button type="button" class="btn" data-gcopy="${K}">注文の文をコピー</button>
               ${sendLabel(s) ? `<button type="button" class="btn" data-gsend="${K}">${sendLabel(s)}</button>` : ""}
@@ -886,7 +992,7 @@ export function startOfficeApp(main, me) {
   /** 中身の画面で押したとき */
   async function onPanelClick(e, w) {
     const t = e.target.closest("[data-redit],[data-gcopy],[data-gsend],[data-gorder],[data-gapp],[data-ocancel],[data-ocyes],[data-ocno],[data-chuban],[data-azw]," +
-      "[data-kibask],[data-kibset],[data-kibclose],[data-skipask],[data-skipyes],[data-skipno],[data-unskip],[data-gplace],[data-gbasho]");
+      "[data-kibask],[data-kibset],[data-kibclose],[data-skipask],[data-skipyes],[data-skipno],[data-unskip],[data-gplace],[data-gbasho],[data-zkask],[data-zkyes],[data-zkno],[data-zkback]");
     if (!t || t.disabled) return;
     const r = (st.reqs || []).find(x => x.id === st.openId);
     if (!r) return;
@@ -912,6 +1018,11 @@ export function startOfficeApp(main, me) {
     if ("skipno" in d) { st.skipAsk = ""; return openReq(r.id, true); }
     if (d.skipyes) { t.disabled = true; await skipLine(r, d.skipyes, st.skipWhy); st.skipAsk = ""; st.skipWhy = ""; return openReq(r.id, true); }
     if (d.unskip) { t.disabled = true; await unskipLine(r, d.unskip); return openReq(r.id, true); }
+    // 工場の在庫から出す（12/4）
+    if (d.zkask) { st.zkAsk = `${r.id}/${d.zkask}`; st.kibAsk = ""; st.skipAsk = ""; return openReq(r.id, true); }
+    if ("zkno" in d) { st.zkAsk = ""; return openReq(r.id, true); }
+    if (d.zkyes) return zkOutReq(r, d.zkyes, w, t);
+    if (d.zkback) return zkBackReq(r, d.zkback, t);
     if (d.azw) {   // 預かりから（11/2）：押すたびに切りかえる。数は、注文の数と預かりの残りの少ないほう（直せる）
       const k = azKey(r, d.azw), l = r.lines[d.azw];
       st.azWant = st.azWant || {};
@@ -1948,7 +2059,7 @@ export function startOfficeApp(main, me) {
   main.addEventListener("click", e => {
     // カードの中の「取り消し」のたしかめの所（理由の欄など）は、押してもカードを開かない
     if (e.target.closest(".rcx-box") && !e.target.closest("[data-rcxyes],[data-rcxno],[data-rrsyes]")) return;
-    const t = e.target.closest("[data-rcx],[data-rcxyes],[data-rcxno],[data-rcxseen],[data-rrs],[data-rrsyes],[data-newbox],[data-mitsubox],[data-filter],[data-src],[data-view],[data-next],[data-bill],[data-kouji],[data-reqopen],[data-req],[data-open],[data-quote],#billBtn,#lineBtn,#kakouBtn,#mitsuBtn,#impBtn,#azBtn,#setBtn,#setBack,#clearQ");
+    const t = e.target.closest("[data-rcx],[data-rcxyes],[data-rcxno],[data-rcxseen],[data-rrs],[data-rrsyes],[data-newbox],[data-mitsubox],[data-filter],[data-src],[data-view],[data-next],[data-bill],[data-kouji],[data-reqopen],[data-req],[data-open],[data-quote],[data-zkbox],#billBtn,#lineBtn,#kakouBtn,#mitsuBtn,#impBtn,#azBtn,#zkBtn,#setBtn,#setBack,#clearQ");
     if (!t || t.disabled) return;
     const d = t.dataset;
     if (d.rcx || d.rrs || "rcxno" in d) {
@@ -1993,9 +2104,10 @@ export function startOfficeApp(main, me) {
       navGo(() => { st.sheet = { kind: "form" }; openKakouOrder({ sups: st.sups, places: st.places, units: unitsList(), me, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); waitOpen(id); } }); });
     }
     else if (t.id === "lineBtn") {
-      navGo(() => { st.sheet = { kind: "form" }; openLineOrder({ sups: st.sups, places: st.places, catalog: st.catalog, me, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); navGo(() => openOrder(id)); } }); });
+      navGo(() => { st.sheet = { kind: "form" }; openLineOrder({ sups: st.sups, places: st.places, catalog: st.catalog, me, zaiko: { getZ: zkZ, place: ZK_PLACE, pname: ZK_PNAME[ZK_PLACE] }, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); navGo(() => openOrder(id)); } }); });
     }
     else if (t.id === "azBtn") navGo(() => openAz());   // 預かりの台帳（11/2）
+    else if (t.id === "zkBtn" || "zkbox" in d) navGo(() => openZk());   // 工場の在庫の台帳（12/4）
     else if (t.id === "setBtn") navGo(() => showSettings(true));
     else if (t.id === "setBack") { if (!navBack()) showSettings(false); }   // 「‹ 依頼・注文の画面にもどる」＝ 1つ前にもどる（11/28）
     else if (t.id === "clearQ") navGo(() => { st.q = ""; st.filter = "all"; st.src = ""; $("#q", main).value = ""; draw(); });
@@ -2070,11 +2182,18 @@ export function startOfficeApp(main, me) {
     draw(true);
     refreshPanel();
   });
+  // 工場の在庫（12/4）：届いた在庫用の注文を在庫にふやす・単価を入れる（js/zaiko.js zkWatch。2台で見ても1回だけ）
+  let zkT = 0;
+  const zkRun = () => { clearTimeout(zkT); zkT = setTimeout(() => zkWatch(st.orders, st.zaiko, me).catch(() => { }), 1200); };
   onValue(ref(db, "zairyo/orders"), s => {
-    st.orders = Object.entries(s.val() || {}).map(([id, o]) => ({ id, ...o }));
+    const all = Object.entries(s.val() || {}).map(([id, o]) => ({ id, ...o }));
+    st.orders = all.filter(o => o.kind !== "zaiko");   // 工場の在庫から出した分（材料費の記録。12/4）は、注文の一覧・請求には出さない
+    st.zkOrders = all.filter(o => o.kind === "zaiko");
     draw(true);
     refreshPanel();
+    zkRun();
   }, ex => { st.orders = []; toast("注文を読めませんでした（" + errorText(ex) + "）"); });
+  onValue(ref(db, "zairyo/zaiko"), s => { st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun(); }, () => { st.zaiko = {}; });
   setInterval(() => { if (!document.hidden) draw(true); }, 30 * 60 * 1000);   // 返事なし（日がかわると出る。2-6）を、ときどきかきなおす
   // 見積（10/15）：事務所だけが読める
   onValue(ref(db, "zairyo/quotes"), s => {

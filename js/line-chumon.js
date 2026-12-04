@@ -17,6 +17,7 @@ import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
 import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
+import { zkMatch, stockOut, stockBack } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf } from "./basho.js";
 
@@ -49,7 +50,8 @@ const itemLines = text => {
 
 /** LINE・電話の注文を入れる画面を開く
  *  opts = { sups: 材料屋 {id: {...}}, places: 届け先 {id: {...}}, catalog: 品物一覧（normCatalog）, me: {name}, onPlaced(注文の番号) } */
-export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
+/** zaiko＝{ getZ()（工場の在庫のデータ）, place, pname }（12/4：工場の在庫から出す。ないときは出さない） */
+export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
   // この画面で足した材料屋・読みかえも入れるので、写しを持つ
   const supMap = Object.fromEntries(Object.entries(sups || {}).map(([id, s]) => [id, { ...s }]));
   const supList = Object.entries(supMap).filter(([, s]) => !s.hidden).sort(byOrder);
@@ -88,6 +90,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
           <div class="mt-go" id="mtGoRow" hidden><button type="button" class="btn" id="mtGo">品物一覧に当てる（AI）</button>
             <span class="hint">AI が品名を読んで、品物一覧の書き方にそろえます。前にえらんだ書き方は、AI なしで当てます。</span></div>
           <div class="mt" id="mtBox" hidden></div>
+          <div class="zk-line" id="zkLine" hidden></div>
           <p class="err" id="eItems"></p></div>
         <div class="field"><span class="lab">写真・スクショ（LINE で送られてきた写真など）</span><div class="photos" id="fPhotos"></div>
           <span class="hint">パソコンなら、写真をここにドラッグしてもつけられます。</span></div>
@@ -159,7 +162,52 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
         : `<li class="ask"><span>${esc(l.spec)}</span><span>数が書いてありません。行のおわりに「20本」のように書いてください（品物でない行は、メモへ）</span></li>`).join("") : "";
       g("#mtGoRow").hidden = !matcher || !ls.length || mst !== "none";
       if (!ls.some(l => !l.qty) || mst === "done") g("#eItems").textContent = "";
+      zkDraw();
     };
+    /* ---------- 工場の在庫から出す（12/4 持ち主：ボルトの注文の3分の2は LINE・電話） ----------
+       品物の行のうち、工場の在庫と同じ品物に「工場に在庫あり（残り○組）」と「在庫から出す」。出した分は材料屋に注文しない（のこりだけ注文）。
+       全部在庫から出すときは、注文先はえらばなくてよい（材料屋への注文は作らない） */
+    const zkPick = new Map();
+    const zkKey = l => `${l.spec}|${l.unit}`;
+    const curLines = () => {
+      const text = g("#fItems").value, mst = matcher ? matcher.state(text) : "none";
+      if (mst === "busy") return [];
+      return mst === "done" ? matcher.lines() : itemLines(text).filter(l => l.qty && l.spec).map(l => ({ spec: l.spec.slice(0, 300), qty: l.qty, unit: l.unit }));
+    };
+    const zkRest = (l, q, left) => (!(q > 0) ? "数を入れてください" : q > left ? `在庫の残り（${fmtQty(left)}${l.unit}）より多いです`
+      : q > Number(l.qty) ? `注文の数（${fmtQty(l.qty)}${l.unit}）より多いです` : q < Number(l.qty) ? `のこり ${fmtQty(Number(l.qty) - q)}${l.unit} は材料屋に注文` : "（全部 在庫から。材料屋には注文しません）");
+    function zkDraw() {
+      const box = g("#zkLine");
+      if (!box) return;
+      const z = zaiko && zaiko.getZ ? zaiko.getZ() : null;
+      const rows = z ? curLines().map(l => ({ l, m: zkMatch(z, l) })).filter(x => x.m && Number(x.m[1].qty) > 0) : [];
+      box.hidden = !rows.length;
+      if (!rows.length) { box.innerHTML = ""; return; }
+      box.innerHTML = `<span class="lab">工場の在庫（${esc(zaiko.pname || "工場")}）</span><ul class="zk-ll">${rows.map(({ l, m }) => {
+        const k = zkKey(l), q = zkPick.get(k), on = q != null, left = Number(m[1].qty);
+        return `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span>
+          <div class="azrow"><span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）</span>
+            <button type="button" class="btn zk-want" data-zklw="${esc(k)}" aria-pressed="${on}">${on ? "✓ 在庫から出す" : "在庫から出す"}</button>
+            ${on ? `<input class="inp az-q" data-zklq="${esc(k)}" inputmode="decimal" value="${esc(fmtQty(q))}" aria-label="在庫から出す数"><span>${esc(l.unit)}</span>
+              <span class="hint" data-zklrest="${esc(k)}">${esc(zkRest(l, q, left))}</span>` : ""}</div></li>`;
+      }).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は${esc(zaiko.pname || "工場")}に取りに来ます。</p>`;
+    }
+    g("#zkLine").addEventListener("click", e => {
+      const b = e.target.closest("[data-zklw]");
+      if (!b) return;
+      const k = b.dataset.zklw, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zaiko.getZ(), l);
+      if (zkPick.has(k)) zkPick.delete(k); else if (l && m) zkPick.set(k, Math.min(Number(l.qty), Number(m[1].qty)));
+      zkDraw();
+    });
+    g("#zkLine").addEventListener("input", e => {
+      const inp = e.target.closest("[data-zklq]");
+      if (!inp) return;
+      const k = inp.dataset.zklq, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zaiko.getZ(), l);
+      const q = parseFloat(String(inp.value).normalize("NFKC").replace(/[,\s]/g, ""));
+      zkPick.set(k, Number.isFinite(q) ? q : 0);
+      const h = g(`[data-zklrest="${CSS.escape(k)}"]`);
+      if (h && l && m) h.textContent = zkRest(l, Number.isFinite(q) ? q : 0, Number(m[1].qty));
+    });
     // 品物一覧に当てる（7-4）。品物一覧がまだ読めていないときは出さない
     const matcher = catalog && catalog.item && catalog.item.size
       ? createMatcher({ box: g("#mtBox"), catalog, splitLine, onState: () => preview() }) : null;
@@ -311,7 +359,23 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
       const itemsText = g("#fItems").value, ls = itemLines(itemsText);
       const mst = matcher ? matcher.state(itemsText) : "none";
       const useRows = mst === "done";   // 品物一覧に当てた行で入れる（当てていない・当てられなかったときは、文の行のまま）
-      if (!sup) bad("#eSup", "注文先をえらんでください", "#fSup");
+      // 工場の在庫から出す分（12/4）：その数をひいた行だけ材料屋に注文する。全部出すなら、注文先はえらばなくてよい
+      const lines0 = ls.length && mst !== "busy" ? (useRows ? matcher.lines() : ls.map(l => ({ spec: l.spec.slice(0, 300), qty: l.qty, unit: l.unit }))) : [];
+      const z = zaiko && zaiko.getZ ? zaiko.getZ() : null, outs = [], used = {};
+      let zkErr = "";
+      const restLines = lines0.map(l => {
+        const q = zkPick.get(zkKey(l)), m = z && q > 0 ? zkMatch(z, l) : null;
+        if (!m) return l;
+        const left = Number(m[1].qty) - (used[m[0]] || 0);
+        if (q > Number(l.qty)) { zkErr = `${l.spec}：在庫から出す数が、注文の数より多いです`; return l; }
+        if (q > left) { zkErr = `${l.spec}：在庫の残り（${fmtQty(left)}${l.unit}）より多いです`; return l; }
+        used[m[0]] = (used[m[0]] || 0) + q;
+        outs.push({ iid: m[0], q, spec: l.spec, unit: l.unit });
+        return { ...l, qty: Number(l.qty) - q };
+      }).filter(l => Number(l.qty) > 0);
+      const supNeeded = !lines0.length || restLines.length > 0;
+      if (!sup && supNeeded) bad("#eSup", "注文先をえらんでください", "#fSup");
+      if (zkErr) bad("#eItems", zkErr, "#zkLine");
       if (!CHUBAN_RE.test(chuban)) { const h = g("#hChuban"); h.textContent = chuban ? "形がちがいます（例 AB26123）" : "注番を入れてください"; h.className = "hint bad"; errs.push("#fChuban"); }
       if (!kenmei) bad("#eKenmei", "工事件名を入れてください", "#fKenmei");
       if (!ls.length) bad("#eItems", "品名・数量を入れてください", "#fItems");
@@ -332,17 +396,17 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
       g("#eAll").textContent = "";
 
       const lines = {};
-      (useRows ? matcher.lines() : ls.map(l => ({ spec: l.spec.slice(0, 300), qty: l.qty, unit: l.unit }))).forEach((l, i) => {
+      restLines.forEach((l, i) => {
         lines["l" + String(i + 1).padStart(2, "0")] = l;
       });
-      if (photos.length) lines.l01.photos = [...photos];
+      if (photos.length && lines.l01) lines.l01.photos = [...photos];
       // 品物ではない行（当てたときにメモに分けた行）は、メモに足す
       let memo = g("#fMemo").value.trim();
       if (useRows) {
         const add = matcher.noteTexts().filter(t => !memo.includes(t));
         if (add.length) memo = [memo, ...add].filter(Boolean).join("\n");
       }
-      const order = {
+      const order = !restLines.length ? null : {
         supplier: supId, supplierName: sup.name, to: sup.to || "御中",
         chuban, kenmei, tantou: g("#fTan").value.trim(), chumonsha: g("#fChu").value.trim(),
         kibou: f.kibou, basho: place.basho, bashoText: place.bashoText,
@@ -350,21 +414,35 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced }) {
         status: "wait", lines,
         orderedAt: serverTimestamp(), orderedBy: me.name, orderedByUid: auth.currentUser.uid,
       };
-      if (f.src) order.src = f.src;   // はりつけた LINE の元の文
+      if (order && f.src) order.src = f.src;   // はりつけた LINE の元の文
       // 材料屋のアプリで受ける材料屋（2回目・2-2）：もう LINE・電話で受けているので、アプリでは「② 届ける」から（持ち主 5A）
-      if (isAppSup(sup)) Object.assign(order, { supState: "accepted", supVia: "line", supSentAt: serverTimestamp(), supSentBy: me.name, supAcceptedAt: serverTimestamp() });
+      if (order && isAppSup(sup)) Object.assign(order, { supState: "accepted", supVia: "line", supSentAt: serverTimestamp(), supSentBy: me.name, supAcceptedAt: serverTimestamp() });
       go.disabled = true;
       go.textContent = "入れています…";
+      // 先に在庫から出す（足りないなどで出せなければ、注文も入れない。出した分はもどす）
+      const outIds = [];
+      const undoOuts = async () => { for (const id of outIds) await stockBack({ place: zaiko.place, logId: id, z: zaiko.getZ(), me }).catch(() => { }); };
       try {
-        const r = push(ref(db, "zairyo/orders"));
-        await set(r, order);
+        for (const o of outs) outIds.push((await stockOut({ place: zaiko.place, iid: o.iid, q: o.q, to: { chuban, kenmei }, me, z })).logId);
+      } catch (ex) {
+        await undoOuts();
+        go.disabled = false;
+        go.textContent = "注文を入れる";
+        g("#eAll").textContent = `工場の在庫から出せませんでした（${errorText(ex)}）。注文は入れていません`;
+        return;
+      }
+      try {
+        const r = order ? push(ref(db, "zairyo/orders")) : null;
+        if (r) await set(r, order);
         saved = true;
         // たしかめて入れた当て方を覚える（次から同じ書き方は AI なしで当たる）。覚えられなくても注文は入っている
         if (useRows) await matcher.remember().catch(() => { });
         closeSheet();
-        toast(`${sup.name} への注文を入れました（「材料がまだ届いていない」に入ります）`);
-        if (onPlaced) onPlaced(r.key);
+        const zkMsg = outs.length ? `工場の在庫から ${outs.length}品 出しました` : "";
+        toast(r ? `${sup.name} への注文を入れました（「材料がまだ届いていない」に入ります）${zkMsg ? "。" + zkMsg : ""}` : `${zkMsg}（材料屋への注文はありません）`);
+        if (r && onPlaced) onPlaced(r.key);
       } catch (ex) {
+        await undoOuts();
         go.disabled = false;
         go.textContent = "注文を入れる";
         throw ex;
