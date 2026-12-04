@@ -17,7 +17,7 @@ import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
 import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
-import { zkMatch, stockOut, stockBack } from "./zaiko.js";
+import { zkMatch, stockOut, stockBack, zkNear, zkNearText } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf } from "./basho.js";
 
@@ -181,8 +181,10 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       if (!box) return;
       const z = zaiko && zaiko.getZ ? zaiko.getZ() : null;
       const rows = z ? curLines().map(l => ({ l, m: zkMatch(z, l) })).filter(x => x.m && Number(x.m[1].qty) > 0) : [];
-      box.hidden = !rows.length;
-      if (!rows.length) { box.innerHTML = ""; return; }
+      // 同じ品物はないけれど、同じサイズのボルトがある品物（12/4 野村さん：札だけ）
+      const near = z ? curLines().map(l => ({ l, nr: zkNear(z, l) })).filter(x => x.nr) : [];
+      box.hidden = !rows.length && !near.length;
+      if (!rows.length && !near.length) { box.innerHTML = ""; return; }
       box.innerHTML = `<span class="lab">工場の在庫（${esc(zaiko.pname || "工場")}）</span><ul class="zk-ll">${rows.map(({ l, m }) => {
         const k = zkKey(l), q = zkPick.get(k), on = q != null, left = Number(m[1].qty);
         return `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span>
@@ -190,7 +192,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
             <button type="button" class="btn zk-want" data-zklw="${esc(k)}" aria-pressed="${on}">${on ? "✓ 在庫から出す" : "在庫から出す"}</button>
             ${on ? `<input class="inp az-q" data-zklq="${esc(k)}" inputmode="decimal" value="${esc(fmtQty(q))}" aria-label="在庫から出す数"><span>${esc(l.unit)}</span>
               <span class="hint" data-zklrest="${esc(k)}">${esc(zkRest(l, q, left))}</span>` : ""}</div></li>`;
-      }).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は${esc(zaiko.pname || "工場")}に取りに来ます。</p>`;
+      }).join("")}${near.map(({ l, nr }) => `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span><div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l, zaiko.pname))}</span></div></li>`).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は${esc(zaiko.pname || "工場")}に取りに来ます。</p>`;
     }
     g("#zkLine").addEventListener("click", e => {
       const b = e.target.closest("[data-zklw]");
@@ -423,7 +425,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       const outIds = [];
       const undoOuts = async () => { for (const id of outIds) await stockBack({ place: zaiko.place, logId: id, z: zaiko.getZ(), me }).catch(() => { }); };
       try {
-        for (const o of outs) outIds.push((await stockOut({ place: zaiko.place, iid: o.iid, q: o.q, to: { chuban, kenmei }, me, z })).logId);
+        for (const o of outs) outIds.push((await stockOut({ place: zaiko.place, iid: o.iid, q: o.q, to: { chuban, kenmei }, me, z, who: g("#fChu").value.trim() })).logId);
       } catch (ex) {
         await undoOuts();
         go.disabled = false;

@@ -13,20 +13,22 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
 /** 依頼の知らせか（残す・押すと依頼の一覧） */
 const isIrai = tag => /^(irai_|saisoku)/.test(tag || '');
+// 12/4（野村さん）：工場の在庫が少ない（tag zaikolow_…）も、押すか × を押すまで残す。在庫から出した（zaikoout_…）はふつう。押すと在庫の台帳（view zaiko）
+const isZaikoLow = tag => /^zaikolow_/.test(tag || '');
 
 // 届いたら出す（同じ tag の通知は重ねない）
 self.addEventListener('push', e => {
   let p = {};
   try { p = e.data ? e.data.json() : {}; } catch (err) { p = { data: { body: e.data ? e.data.text() : '' } }; }
   const d = { ...(p.notification || {}), ...(p.data || {}) };
-  const irai = isIrai(d.tag);
+  const irai = isIrai(d.tag), keep = irai || isZaikoLow(d.tag);
   e.waitUntil(self.registration.showNotification(d.title || 'よつば資材便', {
     body: d.body || '',
     tag: d.tag || undefined,
     icon: './icons/zairyo-192.png?v=2',
-    requireInteraction: irai,   // 押すか × を押すまで残す（11/10）
-    renotify: irai && !!d.tag,  // 同じ tag の知らせ（2回目の「まだ注文していない」）も、もう一度出す
-    data: { url: d.url || './jimusho.html', view: irai ? 'irai' : '' },
+    requireInteraction: keep,   // 押すか × を押すまで残す（11/10・12/4 在庫が少ない）
+    renotify: keep && !!d.tag,  // 同じ tag の知らせ（2回目の「まだ注文していない」・また少なくなった）も、もう一度出す
+    data: { url: d.url || './jimusho.html', view: d.view || (irai ? 'irai' : '') },
   }));
 });
 

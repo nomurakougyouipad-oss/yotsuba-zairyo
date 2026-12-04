@@ -73,6 +73,37 @@ export function tanaDue(z) {
   const firstIn = Math.min(...zkItems(z).flatMap(([, x]) => Object.values(x.lots || {}).map(l => Number(l && l.at) || Infinity)));
   return !(Math.max(Number(z.tanaAt) || 0, Number.isFinite(firstIn) ? firstIn : 0) >= first);
 }
+/* ---------- 在庫の係（12/4 野村さん） ----------
+   台帳の「このパソコンを在庫の係にする」でオン。係のパソコンだけ：最初の画面の「少ない」「棚卸し」の箱・在庫の通知（少なくなった・在庫から出した）。
+   係のパソコンは何台でもよい。noIrai＝このパソコンには依頼の通知を送らない（サーバーの係 functions/notify.js が見る）
+   /zairyo/zaiko/{場所}/watch/{パソコンの番号 uid} = { name（パソコンの名前）, at, noIrai } */
+export const watchersOf = z => Object.entries((z && z.watch) || {}).filter(([, w]) => w && w.name);
+export const isWatcher = (z, uid) => !!(uid && z && z.watch && z.watch[uid]);
+/** その品物の、いちばん新しい在庫用の注文 → { sid, supName, qty } か null（「前と同じに注文」） */
+export function lastStockOrder(orders, place, iid) {
+  let best = null;
+  for (const o of orders || []) {
+    if (o.status === "cancelled") continue;
+    const l = Object.values(o.lines || {}).find(x => x && x.zk === `${place}/${iid}`);
+    if (l && (!best || (o.orderedAt || 0) > (best.at || 0))) best = { sid: o.supplier, supName: o.supplierName, qty: Number(l.qty), at: o.orderedAt || 0 };
+  }
+  return best;
+}
+/** 同じ品物はないけれど、同じサイズのボルトがある（品物一覧の品物・材質・サイズ・長さが同じで、つける物（セット）か単位だけがちがう）→ [番号, 品物] か null。
+ *  12/4 野村さん：在庫は (B,N)、依頼が (B,N,SW,FW) や「本」のときに「同じサイズのボルトが在庫にあります（座金はべつ）」と札だけ出す（在庫から出すボタンは出さない） */
+export function zkNear(z, l) {
+  if (!l || !l.key || zkMatch(z, l)) return null;
+  const strip = v => Object.fromEntries(Object.entries(v || {}).filter(([k, x]) => x && k !== "セット" && k !== "書いたまま"));
+  const lk = valsKey(strip(l.vals));
+  if (!lk) return null;
+  return zkItems(z).find(([, x]) => x.key === l.key && valsKey(strip(x.vals)) === lk && Number(x.qty) > 0) || null;
+}
+/** 同じサイズの札の字 */
+export function zkNearText(x, l, pname) {
+  const set = (x.vals && x.vals["セット"]) || "", wset = (l.vals && l.vals["セット"]) || "";
+  const why = l.unit !== x.unit ? `在庫は${x.unit}（ナットつき）` : /W/.test(wset) && !/W/.test(set) ? "座金はべつ" : "つける物がちがいます";
+  return `同じサイズのボルト（${set || x.spec}）が${pname || "工場"}の在庫にあります（残り ${fmtQty(x.qty)}${x.unit}・${why}）`;
+}
 /** まだ届いていない在庫用の注文の数（その品物ぶん） */
 export const onOrder = (orders, place, iid) => (orders || []).filter(o => o.status === "wait")
   .reduce((t, o) => t + Object.values(o.lines || {}).filter(l => l && l.zk === `${place}/${iid}` && !l.zkDone).reduce((u, l) => u + Number(l.qty || 0), 0), 0);
@@ -96,7 +127,7 @@ const allocAmount = alloc => (alloc.every(a => a.price != null) ? Math.round(all
 
 /* ---------- 在庫から出す・もどす ---------- */
 /** 在庫から出す。to = { chuban, kenmei, reqId?, lid? }、extra＝いっしょに書くもの（依頼の「済み」など）→ { logId, amount（単価まだなら null） } */
-export async function stockOut({ place = ZK_PLACE, iid, q, to, me, extra = {}, z }) {
+export async function stockOut({ place = ZK_PLACE, iid, q, to, me, extra = {}, z, who = "" }) {   // who＝だれの依頼か（現場の注文者・LINE の注文者。通知に出す）
   if (!online) throw new Error(OFFLINE);
   if (!(q > 0)) throw new Error("出す数を入れてください");
   const base = zkPath(place), by = String((me && me.name) || "事務所").slice(0, 60);
@@ -131,7 +162,8 @@ export async function stockOut({ place = ZK_PLACE, iid, q, to, me, extra = {}, z
   }
   upd[`${base}/log/${logId}`] = {
     at: serverTimestamp(), by, role: "office", kind: "out", iid, spec: item.spec.slice(0, 300), unit: item.unit, from: res.from, to: res.to,
-    chuban: to.chuban, kenmei: String(to.kenmei || "").slice(0, 100), ...(to.reqId ? { reqId: to.reqId, lid: to.lid } : {}), ...(amount != null ? { amount } : {}),
+    chuban: to.chuban, kenmei: String(to.kenmei || "").slice(0, 100), ...(to.reqId ? { reqId: to.reqId, lid: to.lid } : {}),
+    ...(who ? { who: String(who).slice(0, 40) } : {}), ...(auth.currentUser ? { byUid: auth.currentUser.uid } : {}), ...(amount != null ? { amount } : {}),
     alloc: Object.fromEntries(alloc.map((a, i) => [a.lot || `_${i}`, { q: a.q, ...(a.price != null ? { price: a.price } : {}), ...(a.chuban ? { chuban: a.chuban } : {}) }])),
     orders: { use: useId, ...(Object.keys(stockIds).length ? { stock: stockIds } : {}) },
   };
@@ -309,17 +341,20 @@ function itemHTML(opts, place, st, iid, x) {
     <div class="az-top"><span class="az-name">${esc(x.spec)}</span><span class="az-num">${esc(fmtQty(x.qty))}<small>${esc(x.unit)}</small></span></div>
     <div class="zk-meta"><span>単価 ${priceTxt}</span><span>知らせる数 ${x.min != null ? esc(fmtQty(x.min)) + esc(x.unit) : "なし"}</span>${ord ? `<span>注文中 ${esc(fmtQty(ord))}${esc(x.unit)}</span>` : ""}</div>
     ${low ? `<p class="zk-lowmsg">残りが知らせる数（${esc(fmtQty(x.min))}${esc(x.unit)}）より少なくなりました${ord ? "（注文中の分があります）" : "。在庫用に注文してください"}</p>` : ""}
+    ${low && !ord ? (p => p ? `<div class="row"><button type="button" class="btn primary" data-zk="again" data-iid="${esc(iid)}">前と同じに注文（${esc(p.supName)}・${esc(fmtQty(p.qty))}${esc(x.unit)}）</button></div>` : "")(lastStockOrder(orders, place, iid)) : ""}
     ${edit || `<div class="row"><button type="button" class="btn" data-zk="fix" data-iid="${esc(iid)}">数を直す</button><button type="button" class="btn" data-zk="out" data-iid="${esc(iid)}">手で出す</button>
       <button type="button" class="linkbtn" data-zk="add" data-iid="${esc(iid)}">手で足す</button><button type="button" class="linkbtn" data-zk="min" data-iid="${esc(iid)}">知らせる数を変える</button></div>`}</li>`;
 }
 function ledgerHTML(opts, place, st) {
-  const z = st.z || {}, ui = st.ui, items = zkItems(z), ch = stockChuban(z);
+  const z = st.z || {}, ui = st.ui, ch = stockChuban(z);
+  const items = zkItems(z).sort(([, a], [, b]) => (isLow(b) ? 1 : 0) - (isLow(a) ? 1 : 0));   // 少ない品物を上に（12/4）
+  const uid = auth.currentUser ? auth.currentUser.uid : "", ws = watchersOf(z), mine = isWatcher(z, uid);
   const logs = Object.entries(z.log || {}).filter(([, x]) => x).sort(([, a], [, b]) => (b.at || 0) - (a.at || 0)).slice(0, 80);
   const lows = items.filter(([, x]) => isLow(x)), due = tanaDue(z);
   const value = items.reduce((t, [, x]) => t + lotsOf(x).reduce((u, [, l]) => u + (l.price != null ? Number(l.price) * Number(l.qty) : 0), 0), 0);
   let body;
   if (ui.mode === "tana") body = tanaHTML(z, items);
-  else if (ui.mode === "order") body = orderHTML(opts, place, z, items);
+  else if (ui.mode === "order") body = orderHTML(opts, place, z, items, ui.pre || null);
   else if (ui.mode === "item") body = addItemHTML(opts, st);
   else body = `${items.length ? `<ul class="azl zkl">${items.map(([iid, x]) => itemHTML(opts, place, st, iid, x)).join("")}</ul>` : '<p class="empty">まだ在庫の品物はありません。「＋ 品物を足す」で入れてください。</p>'}
     <div class="row"><button type="button" class="btn primary" data-zk="order">＋ 在庫用に注文する</button><button type="button" class="btn" data-zk="tana">棚卸し（数を数えて直す）</button><button type="button" class="btn" data-zk="item">＋ 品物を足す</button></div>
@@ -328,6 +363,14 @@ function ledgerHTML(opts, place, st) {
     <div class="panel-head"><div><span class="eyebrow">在庫用の注番 ${esc(ch)}</span><h2 id="panelTitle" class="mt6">工場の在庫（${esc(PLACE_NAME[place] || place)}）</h2></div>
       <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
     ${lows.length || due ? `<div class="zk-alert">${lows.length ? `<p>残りが少ない品物が ${lows.length}つ あります。</p>` : ""}${due ? `<p>今月の棚卸しがまだです${z.tanaAt ? `（さいごは ${md(z.tanaAt)}）` : ""}。</p>` : ""}</div>` : ""}
+    <div class="zk-watch">
+      <p><b>在庫の係：</b>${ws.length ? ws.map(([u, w]) => `${esc(w.name)}のパソコン${u === uid ? "（このパソコン）" : ""}`).join("、") : "まだいません"}</p>
+      <p class="hint">在庫の係のパソコンだけに、最初の画面の「工場の在庫が少ない」「今月の棚卸しがまだ」の箱と、在庫の通知（少なくなった・在庫から出した）が出ます。</p>
+      ${mine ? `<label class="zk-noirai"><input type="checkbox" data-zk="noirai"${z.watch[uid].noIrai ? " checked" : ""}> このパソコンには依頼の通知を送らない（在庫の通知だけ届く）</label>
+        <p class="hint">通知を受けるには、このパソコンの ⚙ 設定 →「通知」もオンにしてください。</p>
+        <div class="row"><button type="button" class="linkbtn muted" data-zk="unwatch">このパソコンを在庫の係からはずす</button></div>`
+        : `<div class="row"><button type="button" class="btn" data-zk="watch">このパソコンを在庫の係にする</button></div>`}
+    </div>
     <div class="az-cols">
       <div class="stack">${body}<p class="zk-value hint">いまの在庫の金額（単価が分かっている分）：${yen(value)}円</p></div>
       <div class="block"><h3>出し入れの記録</h3>${logs.length ? `<ul class="alog">${logs.map(([gid, x]) => logLi(x, gid, ui.mode === "backask" && ui.iid === gid)).join("")}</ul>` : '<p class="hint">まだありません。</p>'}</div>
@@ -343,14 +386,15 @@ function tanaHTML(z, items) {
     <p class="err zk-err" role="alert"></p>
     <div class="row"><button type="button" class="btn primary" data-zk="tanayes">棚卸しをおえる（ちがう所を直す）</button><button type="button" class="btn" data-zk="print">数える一覧を印刷</button><button type="button" class="btn" data-zk="cancel">やめる</button></div></div>`;
 }
-function orderHTML(opts, place, z, items) {
+function orderHTML(opts, place, z, items, pre = null) {   // pre＝{ sid, qty: {品物: 数} }（前と同じに注文。12/4）
   const sups = Object.entries(opts.sups || {}).filter(([, s]) => s && !s.hidden && s.name).sort(([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999));
   return `<div class="block zk-order"><h3>在庫用に注文する</h3>
     <p class="hint">注番は在庫用の ${esc(stockChuban(z))}、届け先は ${esc(PLACE_NAME[place] || place)} です。入れたら注文の画面が開くので、ふつうの注文と同じように材料屋に送ってください。</p>
-    <ul class="zk-tl">${items.map(([iid, x]) => { const want = isLow(x) ? Math.max(0, Math.ceil((Number(x.min) * 3 - Number(x.qty)) / 10) * 10) : 0;
+    ${pre ? `<p class="zk-pre">前と同じ注文先・数を入れました。たしかめてから「注文を入れる」を押してください。</p>` : ""}
+    <ul class="zk-tl">${items.map(([iid, x]) => { const want = pre ? Number((pre.qty || {})[iid]) || 0 : isLow(x) ? Math.max(0, Math.ceil((Number(x.min) * 3 - Number(x.qty)) / 10) * 10) : 0;
       return `<li class="${isLow(x) ? "zk-low" : ""}"><span class="az-name">${esc(x.spec)}</span><span>残り ${esc(fmtQty(x.qty))}${esc(x.unit)}</span>
         <label>注文する数 <input class="inp zk-q" inputmode="decimal" data-zkord="${esc(iid)}" value="${want ? esc(String(want)) : ""}"> ${esc(x.unit)}</label></li>`; }).join("")}</ul>
-    <label class="field"><span class="lab">材料屋</span><select id="zkSup" class="inp"><option value="">えらんでください</option>${sups.map(([id, s]) => `<option value="${esc(id)}">${esc(s.name)}</option>`).join("")}</select></label>
+    <label class="field"><span class="lab">材料屋</span><select id="zkSup" class="inp"><option value="">えらんでください</option>${sups.map(([id, s]) => `<option value="${esc(id)}"${pre && pre.sid === id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
     <p class="err zk-err" role="alert"></p>
     <div class="row"><button type="button" class="btn primary" data-zk="orderyes">注文を入れる</button><button type="button" class="btn" data-zk="cancel">やめる</button></div></div>`;
 }
@@ -411,8 +455,23 @@ async function onClick(e, w, opts, place, st, draw) {
     try { await fn(); } catch (ex) { t.disabled = false; t.textContent = old; throw ex; }
   };
   if (["fix", "min", "add", "out"].includes(a)) { Object.assign(ui, { mode: a, iid: t.dataset.iid }); draw(true); const f = w.querySelector(".zk-edit input"); if (f) f.focus(); return; }
-  if (a === "cancel") { Object.assign(ui, { mode: "", iid: "", line: null, manual: false }); draw(true); return; }
-  if (a === "tana" || a === "order" || a === "item") { Object.assign(ui, { mode: a, iid: "", line: null, manual: false }); draw(true); return; }
+  if (a === "cancel") { Object.assign(ui, { mode: "", iid: "", line: null, manual: false, pre: null }); draw(true); return; }
+  if (a === "tana" || a === "order" || a === "item") { Object.assign(ui, { mode: a, iid: "", line: null, manual: false, pre: null }); draw(true); return; }
+  if (a === "again") {   // 前と同じに注文（12/4）：前の注文先と数を入れた「在庫用に注文する」を開く（たしかめてから入れる）
+    const p = lastStockOrder(opts.getOrders ? opts.getOrders() : [], place, t.dataset.iid);
+    Object.assign(ui, { mode: "order", iid: "", pre: p ? { sid: p.sid, qty: { [t.dataset.iid]: p.qty } } : null });
+    draw(true); return;
+  }
+  if (a === "watch" || a === "unwatch" || a === "noirai") {   // 在庫の係（12/4）
+    const uid = auth.currentUser ? auth.currentUser.uid : "";
+    if (!uid) return toast("このパソコンの登録が読めません");
+    if (!online) throw new Error(OFFLINE);
+    if (a === "watch") await update(ref(db, `${base}/watch/${uid}`), { name: by, at: serverTimestamp(), noIrai: true });
+    else if (a === "unwatch") await update(ref(db, base), { [`watch/${uid}`]: null });
+    else await update(ref(db, `${base}/watch/${uid}`), { noIrai: !!t.checked });
+    toast(a === "watch" ? "このパソコンを在庫の係にしました（依頼の通知は送りません）" : a === "unwatch" ? "このパソコンを在庫の係からはずしました" : t.checked ? "このパソコンには依頼の通知を送りません" : "このパソコンにも依頼の通知を送ります");
+    draw(true); return;
+  }
   const x = (z.items || {})[ui.iid];
   if (a === "fixyes") {
     const to = val("#zkVal");

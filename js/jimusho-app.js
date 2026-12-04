@@ -7,7 +7,7 @@
 // - 11章 7-1：「＋ LINE・電話の注文を入れる」（js/line-chumon.js）。依頼なしの注文（reqId なし）
 // - 11章 7-5a：「納品書の取りこみ」（js/nouhin.js）。スキャンを AI で読んで、注文の納品書の金額に入れる
 import { ref, onValue, update, push, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
-import { db } from "./firebase.js";
+import { db, auth } from "./firebase.js";
 import { $, esc, zenkana, toast, runChecks, openSheet, closeSheet, keepPlace } from "./common.js";
 import { errorText } from "./touroku.js";
 import { normCatalog, lineText, fmtQty, kibouText, ymd } from "./tanomu.js";
@@ -25,7 +25,7 @@ import { slipFormHTML, wireSlipForm, readSlipForm } from "./kingaku.js";
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
-import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue } from "./zaiko.js";
+import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput } from "./basho.js";
@@ -293,8 +293,9 @@ export function startOfficeApp(main, me) {
       box(`new${qWait ? " has" : ""}`, "var(--amber)", "見積の返事待ち", st.quotes ? qWait : "…", `data-mitsubox aria-pressed="${st.view === "mitsu"}"`) +
       // 工場の在庫（12/4）：残りが知らせる数より少ない品物があるとき・今月の棚卸しがまだのときだけ。押すと台帳
       // 12/4：在庫がまだ1回も入っていないあいだ・在庫用に注文して届くのを待っている品物は出さない（js/zaiko.js lowItems・tanaDue）
-      (lowItems(zkZ(), st.orders, ZK_PLACE).length ? box("new has", "var(--amber)", "工場の在庫が少ない", lowItems(zkZ(), st.orders, ZK_PLACE).length, "data-zkbox") : "") +
-      (tanaDue(zkZ()) ? `<button type="button" class="box new has" data-zkbox style="--c:var(--amber)"><span class="lab">工場の在庫：今月の棚卸しがまだ</span><span class="num">！</span></button>` : "") +
+      // 12/4 野村さん：在庫の係のパソコン（台帳の「このパソコンを在庫の係にする」）だけ。事務員さんの画面には出さない
+      (zkMine() && lowItems(zkZ(), st.orders, ZK_PLACE).length ? box("new has", "var(--amber)", "工場の在庫が少ない", lowItems(zkZ(), st.orders, ZK_PLACE).length, "data-zkbox") : "") +
+      (zkMine() && tanaDue(zkZ()) ? `<button type="button" class="box new has" data-zkbox style="--c:var(--amber)"><span class="lab">工場の在庫：今月の棚卸しがまだ</span><span class="num">！</span></button>` : "") +
       // 押すと、その注文だけの一覧（「注文ごと」）。もう一度押すと、しぼりこみをやめる
       ["wait", "arrived", "billed"].map(s => box("", ST[s].color, ST[s].label.replace("材料が", "材料が<wbr>").replace("・", "・<wbr>"),
         st.orders ? base.filter(o => o.status === s).length : "…",
@@ -767,13 +768,18 @@ export function startOfficeApp(main, me) {
   /** 材料屋に注文する分（在庫から出した数をひいた品物） */
   const zkOpenLine = l => (zkOf(l) ? { ...l, qty: Number(l.qty) - Number(zkOf(l).qty) } : l);
   const zkZ = () => (st.zaiko || {})[ZK_PLACE] || {};
+  /** このパソコンが在庫の係か（12/4） */
+  const zkMine = () => isWatcher(zkZ(), auth.currentUser ? auth.currentUser.uid : "");
   const zkRestText = (l, q, left) => (!(q > 0) ? "数を入れてください" : q > left ? `在庫の残り（${fmtQty(left)}${l.unit}）より多いです`
     : q > Number(l.qty) ? `依頼の数（${fmtQty(l.qty)}${l.unit}）より多いです` : q < Number(l.qty) ? `のこり ${fmtQty(Number(l.qty) - q)}${l.unit} は材料屋に注文` : "（全部 在庫から）");
   function zkRowHTML(r, id) {
     const l = r.lines[id], s = zkOf(l), k = `${r.id}/${id}`;
     if (s) return ` <div class="azrow"><span class="tag zk-tag">工場の在庫から ${esc(fmtQty(s.qty))}${esc(l.unit)}（のこり ${esc(fmtQty(Number(l.qty) - Number(s.qty)))}${esc(l.unit)} は材料屋に注文）</span><button type="button" class="linkbtn muted" data-zkback="${esc(id)}">在庫から出すをもどす</button></div>`;
     const m = zkMatch(zkZ(), l);
-    if (!m || !(Number(m[1].qty) > 0)) return "";
+    if (!m || !(Number(m[1].qty) > 0)) {   // 同じサイズのボルトが在庫にあれば札だけ（12/4 野村さん：在庫から出すボタンは出さない）
+      const nr = zkNear(zkZ(), l);
+      return nr ? ` <div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l, ZK_PNAME[ZK_PLACE]))}</span></div>` : "";
+    }
     const left = Number(m[1].qty);
     if (st.zkAsk !== k) return ` <div class="azrow"><span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）</span><button type="button" class="btn zk-want" data-zkask="${esc(id)}">在庫から出す</button></div>`;
     const q0 = Math.min(Number(l.qty), left);
@@ -803,7 +809,7 @@ export function startOfficeApp(main, me) {
     const p = `zairyo/requests/${r.id}`, full = q >= Number(l.qty);
     const rest = Object.entries(r.lines || {}).filter(([k, x]) => k !== id && !x.orderId && !x.skip && !zkFull(x));
     try {
-      const res = await stockOut({ place: ZK_PLACE, iid: m[0], q, to: { chuban: r.chuban, kenmei: r.kenmei, reqId: r.id, lid: id }, me, z: zkZ(), extra: logId => {
+      const res = await stockOut({ place: ZK_PLACE, iid: m[0], q, to: { chuban: r.chuban, kenmei: r.kenmei, reqId: r.id, lid: id }, me, z: zkZ(), who: r.chumonsha || "", extra: logId => {
         const ex = { [`${p}/lines/${id}/stock`]: { place: ZK_PLACE, iid: m[0], qty: q, log: logId, by: (me.name || "事務所").slice(0, 60), at: serverTimestamp() } };
         for (const [k2, v] of Object.entries(logEntry(r.id, `「${l.spec}」を工場の在庫から ${fmtQty(q)}${l.unit} 出した`))) ex[`${p}/${k2}`] = v;
         if (full && !rest.length) Object.assign(ex, { [`${p}/status`]: "ordered", [`${p}/ordered`]: true });
@@ -2166,6 +2172,7 @@ export function startOfficeApp(main, me) {
   // 依頼の通知を押したとき（sw.js が知らせる。11/10）：読みなおさずに「依頼」のタブに切りかえる（書きかけの注文などは、そのまま）
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", e => {
+      if (e.data && e.data.type === "zairyo-view" && e.data.view === "zaiko") { if (!$("#setView", main).hidden) showSettings(false); navGo(() => openZk()); return; }   // 在庫の通知（12/4）
       if (!e.data || e.data.type !== "zairyo-view" || e.data.view !== "irai") return;
       if (!$("#setView", main).hidden) showSettings(false);
       st.view = "irai"; st.filter = "all"; st.src = "";
@@ -2193,7 +2200,11 @@ export function startOfficeApp(main, me) {
     refreshPanel();
     zkRun();
   }, ex => { st.orders = []; toast("注文を読めませんでした（" + errorText(ex) + "）"); });
-  onValue(ref(db, "zairyo/zaiko"), s => { st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun(); }, () => { st.zaiko = {}; });
+  let zkHash = location.hash === "#zaiko";   // 在庫の通知から開いたとき（12/4）：在庫を読んだら台帳を開く
+  onValue(ref(db, "zairyo/zaiko"), s => {
+    st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun();
+    if (zkHash) { zkHash = false; history.replaceState(null, "", location.pathname + location.search); setTimeout(() => navGo(() => openZk()), 300); }
+  }, () => { st.zaiko = {}; });
   setInterval(() => { if (!document.hidden) draw(true); }, 30 * 60 * 1000);   // 返事なし（日がかわると出る。2-6）を、ときどきかきなおす
   // 見積（10/15）：事務所だけが読める
   onValue(ref(db, "zairyo/quotes"), s => {

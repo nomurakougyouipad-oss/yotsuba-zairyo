@@ -152,6 +152,15 @@
           ".validate": "$place.length <= 20",
           "kotei": { ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{2}[0-9]{3}$/)" },
           "tanaAt": { ".validate": "newData.isNumber()" },
+          "watch": {
+            "$uid": {
+              ".validate": "$uid.length <= 128 && newData.hasChildren(['name'])",
+              "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60" },
+              "at": { ".validate": "newData.isNumber()" },
+              "noIrai": { ".validate": "newData.isBoolean()" },
+              "$other": { ".validate": false }
+            }
+          },
           "items": {
             "$iid": {
               ".validate": "$iid.length <= 40 && newData.hasChildren(['spec', 'unit', 'qty'])",
@@ -203,6 +212,8 @@
               "orderId": { ".validate": "newData.isString() && newData.val().length <= 40" },
               "amount": { ".validate": "newData.isNumber() && newData.val() >= -1000000000 && newData.val() < 1000000000" },
               "back": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "who": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "byUid": { ".validate": "newData.isString() && newData.val().length <= 128" },
               "alloc": {
                 "$lot": {
                   "q": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
