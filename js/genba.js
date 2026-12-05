@@ -46,6 +46,7 @@ function showCode(me) {
     <section class="card">
       <h2>はじめての登録</h2>
       ${me && me.removed ? '<p class="warn">このスマホの登録は消されています。もう一度登録してください。</p>' : ""}
+      ${me && me.role === "zaiko" ? '<p class="warn">このスマホは、在庫のアプリ（資材便 在庫）で登録されています。ここで登録すると、現場のスマホに変わります（在庫のアプリは使えなくなります）。</p>' : ""}
       ${me && me.lost ? '<p class="warn">このスマホに覚えていた登録が、消えていました。もう一度登録してください。何度もこうなるときは、事務所に知らせてください。</p>' : ""}
       <form id="codeForm" class="form" novalidate>
         <div class="field">

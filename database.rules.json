@@ -3,7 +3,7 @@
     ".read": false,
     ".write": false,
     "common": {
-      ".read": "(auth != null && (auth.token.zr_role == 'genba' || auth.token.zr_role == 'office') && root.child('zairyo/devices/' + auth.uid + '/role').val() == auth.token.zr_role) || (auth != null && auth.token.dc_role == 'office' && root.child('daicho/devices/' + auth.uid + '/role').val() == 'office')",
+      ".read": "(auth != null && (auth.token.zr_role == 'genba' || auth.token.zr_role == 'office' || auth.token.zr_role == 'zaiko') && root.child('zairyo/devices/' + auth.uid + '/role').val() == auth.token.zr_role) || (auth != null && auth.token.dc_role == 'office' && root.child('daicho/devices/' + auth.uid + '/role').val() == 'office')",
       ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
       "kaisha": {
         "$code": {
@@ -90,10 +90,21 @@
             "$other": { ".validate": false }
           }
         },
+        "zaikoTokens": {
+          "$token": {
+            ".write": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && ((!data.exists() && newData.child('uid').val() == auth.uid) || data.child('uid').val() == auth.uid)",
+            ".validate": "$token.matches(/^[A-Za-z0-9_:-]+$/) && $token.length >= 20 && $token.length <= 4096 && newData.hasChildren(['uid', 'name', 'at'])",
+            "uid": { ".validate": "newData.val() == auth.uid" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 60" },
+            "ua": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "at": { ".validate": "newData.val() == now" },
+            "$other": { ".validate": false }
+          }
+        },
         "tests": {
           "$id": {
-            ".read": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup)) && data.child('uid').val() == auth.uid",
-            ".write": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup)) && ((!data.exists() && newData.child('uid').val() == auth.uid) || (data.child('uid').val() == auth.uid && !newData.exists()))",
+            ".read": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup) || (auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko')) && data.child('uid').val() == auth.uid",
+            ".write": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup) || (auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko')) && ((!data.exists() && newData.child('uid').val() == auth.uid) || (data.child('uid').val() == auth.uid && !newData.exists()))",
             ".validate": "newData.hasChildren(['token', 'uid', 'at'])",
             "token": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_:-]+$/) && newData.val().length >= 20 && newData.val().length <= 4096" },
             "uid": { ".validate": "newData.val() == auth.uid" },
@@ -148,6 +159,7 @@
       "zaiko": {
         ".read": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
         "$place": {
+          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",
           ".validate": "$place.length <= 20",
           "kotei": {
             ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",
@@ -159,6 +171,7 @@
           },
           "watch": {
             "$uid": {
+              ".read": "auth != null && auth.uid == $uid",
               ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && auth.uid == $uid && data.exists() && !newData.exists()",
               ".validate": "$uid.length <= 128 && newData.hasChildren(['name'])",
               "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60" },
@@ -173,7 +186,7 @@
           },
           "items": {
             "$iid": {
-              ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (data.exists() && newData.exists() && newData.child('spec').val() == data.child('spec').val() && newData.child('unit').val() == data.child('unit').val() && newData.child('key').val() == data.child('key').val() && newData.child('min').val() == data.child('min').val() && newData.child('loc').val() == data.child('loc').val()))",
+              ".write": "(auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()) || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (data.exists() && newData.exists() && newData.child('spec').val() == data.child('spec').val() && newData.child('unit').val() == data.child('unit').val() && newData.child('key').val() == data.child('key').val() && newData.child('min').val() == data.child('min').val() && newData.child('loc').val() == data.child('loc').val())))",
               ".validate": "$iid.length <= 40 && newData.hasChildren(['spec', 'unit', 'qty'])",
               "spec": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300" },
               "key": { ".validate": "newData.isString() && newData.val().length <= 40" },
@@ -207,7 +220,7 @@
           },
           "log": {
             "$lid": {
-              ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (!data.exists() && newData.child('kind').isString() && newData.child('kind').val().matches(/^(in|out|back)$/)) || (data.exists() && newData.exists() && newData.child('kind').val() == data.child('kind').val()))",
+              ".write": "(auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()) || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (!data.exists() && newData.child('kind').isString() && newData.child('kind').val().matches(/^(in|out|back)$/)) || (data.exists() && newData.exists() && newData.child('kind').val() == data.child('kind').val())))",
               ".validate": "$lid.length <= 40 && newData.hasChildren(['at', 'by', 'kind'])",
               "at": { ".validate": "newData.isNumber()" },
               "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
@@ -247,6 +260,9 @@
               "$other": { ".validate": false }
             }
           },
+          "onOrder": {
+            "$iid": { ".validate": "$iid.length <= 40 && newData.isNumber() && newData.val() > 0 && newData.val() < 1000000" }
+          },
           "$other": { ".validate": false }
         }
       },
@@ -254,6 +270,7 @@
         ".read": "auth != null && (auth.token.zr_role == 'genba' || auth.token.zr_role == 'office') && root.child('zairyo/devices/' + auth.uid + '/role').val() == auth.token.zr_role",
         ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
         "staff": {
+          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko'",
           "$name": {
             ".validate": "$name.length >= 1 && $name.length <= 20 && newData.hasChildren(['addedAt'])",
             "addedAt": { ".validate": "newData.isNumber()" },
@@ -286,6 +303,7 @@
           }
         },
         "places": {
+          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko'",
           "$id": {
             ".validate": "newData.hasChildren(['name'])",
             "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20" },
@@ -296,6 +314,7 @@
           }
         },
         "catalog": {
+          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko'",
           ".validate": "newData.hasChildren(['cats', 'units'])"
         },
         "itemMemo": {
@@ -592,10 +611,10 @@
       },
       "orders": {
         ".read": "(auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && query.orderByChild == 'chumonsha' && query.equalTo == auth.token.zr_name) || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup && query.orderByChild == 'supplier' && query.equalTo == auth.token.zr_sup))) || (auth != null && auth.token.dc_role == 'office' && root.child('daicho/devices/' + auth.uid + '/role').val() == 'office')",
-        ".indexOn": ["chumonsha", "reqId", "chuban", "orderedAt", "supplier"],
+        ".indexOn": ["chumonsha", "reqId", "chuban", "orderedAt", "supplier", "status"],
         "$id": {
           ".read": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && data.child('chumonsha').val() == auth.token.zr_name) || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup && data.child('supplier').val() == auth.token.zr_sup))",
-          ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
+          ".write": "(auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && newData.exists() && newData.child('kind').val() == 'zaiko' && (newData.child('status').val() == 'billed' || newData.child('status').val() == 'cancelled') && root.child('zairyo/zaiko/' + newData.child('zaiko/place').val() + '/watch/' + auth.uid).exists() && (!data.exists() || (data.child('kind').val() == 'zaiko' && newData.child('chuban').val() == data.child('chuban').val() && newData.child('nouhin').val() == data.child('nouhin').val() && newData.child('zaiko/log').val() == data.child('zaiko/log').val() && newData.child('zaiko/place').val() == data.child('zaiko/place').val())))",
           ".validate": "newData.hasChildren(['supplier', 'supplierName', 'chuban', 'kenmei', 'status', 'orderedAt', 'orderedBy', 'lines'])",
           "reqId": { ".validate": "newData.isString() && newData.val().length <= 40" },
           "supplier": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },

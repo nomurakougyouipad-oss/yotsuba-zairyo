@@ -26,6 +26,9 @@
 // - 12/5（野村さん）：在庫の係は「在庫の合言葉」を入れた端末だけ（index.js zairyoZaikoKeeper）。
 //   【在庫から出しました】は、出した端末と同じ名前の端末にも送らない（野村さんのスマホで出したら、野村さんのパソコンには送らない。zaikoOutTargets）。
 //   工事の余りから出した分は、文に「余りから ○本（0円）」
+// - 12/5（野村さん 案A）：在庫のアプリ（zaiko.html・在庫の端末 zr_role zaiko）。トークンは /zairyo/notify/zaikoTokens/{トークン} = {uid, name, ua, at}。
+//   在庫の通知（在庫から出しました・工場の在庫が少ない）は、在庫の係の事務所のパソコンと、在庫の係の在庫のアプリの両方へ（どちらも同じ名前の端末にはのぞく）。
+//   在庫のアプリへの通知は、押すと在庫のアプリ（./zaiko.html）。少ないの文は「事務所に、在庫用の注文をたのんでください」。依頼などの通知は送らない
 import { onValueCreated, onValueWritten } from "firebase-functions/v2/database";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
@@ -36,6 +39,8 @@ const OPTS = { region: "asia-southeast1", instance: "yotsuba-daicho-default-rtdb
 const FRESH_MS = 10 * 60 * 1000;   // これより古い依頼は知らせない
 const URL_OFFICE = "./jimusho.html";
 const SUP_TOKENS = "zairyo/notify/supTokens";   // 材料屋の端末（2-6）
+const ZAIKO_TOKENS = "zairyo/notify/zaikoTokens";   // 在庫のアプリの端末（12/5 案A）
+const URL_ZAIKO = "./zaiko.html";
 // 使えなくなったトークン（パソコンが通知の許可を取り消した・ブラウザのデータを消した など）
 const DEAD = new Set(["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]);
 const TOKEN_RE = /^[A-Za-z0-9_:-]{20,4096}$/;   // データベースのルールと同じ形
@@ -91,6 +96,24 @@ async function officeTokens(kind = "all") {
   if (kind === "all") return list;
   const w = await zaikoWatch();
   return kind === "zaiko" ? list.filter(x => w.watch.has(x.uid)) : list.filter(x => !w.noIrai.has(x.uid));
+}
+
+/** 在庫のアプリの端末のトークン [{token, name, uid}]（12/5 案A）。在庫の端末として登録されていない端末のトークンは消す。
+ *  keepers＝在庫の係（watch）の端末だけ（係からはずされた端末には送らない。トークンは残す：合言葉でもどれるため） */
+async function zaikoAppTokens(keepers = true) {
+  const [tokens, devices] = await Promise.all([db().ref(ZAIKO_TOKENS).get(), db().ref("zairyo/devices").get()]);
+  const dev = devices.val() || {}, list = [], gone = {};
+  for (const [token, t] of Object.entries(tokens.val() || {})) {
+    if (t && t.uid && dev[t.uid] && dev[t.uid].role === "zaiko") list.push({ token, name: t.name || "?", uid: t.uid });
+    else gone[token] = null;
+  }
+  if (Object.keys(gone).length) {
+    await db().ref(ZAIKO_TOKENS).update(gone);
+    logger.info(`登録のない在庫の端末のトークン ${Object.keys(gone).length}件を消しました`);
+  }
+  if (!keepers) return list;
+  const w = await zaikoWatch();
+  return list.filter(x => w.watch.has(x.uid));
 }
 
 /** いまその材料屋として登録されている端末のトークン [{token, name}]（2-6）。登録が消えた・材料屋がちがう端末のトークンは消す */
@@ -244,6 +267,13 @@ export const zairyoNotifyTest = onValueCreated({ ...OPTS, ref: "/zairyo/notify/t
     const r = await sendTo(mine, { title: "ためしの通知（よつば資材便）", body: "この端末に、よつば建設工業からの知らせが届きます", tag: `test_${event.params.id}`, url: "./zairyoya.html" }, SUP_TOKENS);
     return done(r.ok ? { ok: true } : { ok: false, error: r.errors[0] || "送れませんでした" });
   }
+  const zaiTok = (await db().ref(`${ZAIKO_TOKENS}/${t.token}`).get()).val();
+  if (zaiTok) {   // 在庫のアプリの端末（12/5）
+    const mine = (await zaikoAppTokens(false)).filter(x => x.token === t.token);
+    if (!mine.length || zaiTok.uid !== t.uid) return done({ ok: false, error: "この端末の通知が、オンになっていません" });
+    const r = await sendTo(mine, { title: "ためしの通知（よつば資材便 在庫）", body: "この端末に、工場の在庫の知らせが届きます", tag: `test_${event.params.id}`, url: URL_ZAIKO }, ZAIKO_TOKENS);
+    return done(r.ok ? { ok: true } : { ok: false, error: r.errors[0] || "送れませんでした" });
+  }
   const mine = (await officeTokens()).filter(x => x.token === t.token);
   const tok = (await db().ref(`zairyo/notify/tokens/${t.token}`).get()).val();
   if (!mine.length || !tok || tok.uid !== t.uid) return done({ ok: false, error: "このパソコンの通知が、オンになっていません" });
@@ -261,8 +291,8 @@ const ZAIKO_LOW = "zairyo/notify/zaikoLow";   // 「少ない」を知らせた�
 const ZAIKO_TTL = 3 * 24 * 3600;               // 電源が切れていても、3日のあいだは、つけたときに届く
 const ZAIKO_PLACE = { p1: "松前工場", p2: "伊予工場", p3: "東方工場" };
 const fmt = v => { const x = Number(v); return Number.isFinite(x) ? String(x) : ""; };
-/** 【在庫から出しました】の文（g＝出した記録） */
-export function zaikoOutMessage(place, id, g) {
+/** 【在庫から出しました】の文（g＝出した記録・app＝在庫のアプリへ送る文（押すと在庫のアプリ）） */
+export function zaikoOutMessage(place, id, g, app = false) {
   const q = Number(g.from) - Number(g.to), u = show(g.unit), by = show(g.by) || "事務所";
   const who = show(g.who);
   // 工事の余り（12/5）から出した分は「余りから ○本（0円）」
@@ -270,7 +300,7 @@ export function zaikoOutMessage(place, id, g) {
   return {
     title: `【在庫から出しました】${show(g.chuban)} ${show(g.kenmei)}`.slice(0, 60),
     body: [`${show(g.spec)} ${fmt(q)}${u}（${who ? `${who}さんの分・` : ""}${by}が出しました）`.slice(0, 100), `${am ? `余りから ${fmt(am)}${u}（0円）・` : ""}${ZAIKO_PLACE[place] || "工場"}の残り ${fmt(g.to)}${u}`].join("\n"),
-    tag: `zaikoout_${id}`, url: URL_OFFICE + "#zaiko", view: "zaiko",
+    tag: `zaikoout_${id}`, ...(app ? { url: URL_ZAIKO } : { url: URL_OFFICE + "#zaiko", view: "zaiko" }),
   };
 }
 /** 【工場の在庫が少ない】：送るか・印を消すか。x＝在庫の品物（消えたら null）、pending＝在庫用に注文中の数、marked＝もう知らせた印 */
@@ -281,13 +311,22 @@ export function zaikoLowPlan(x, pending, marked) {
   if (pending > 0) return { send: false, clear: false };   // 在庫用に注文中
   return { send: !marked, clear: false };
 }
-export function zaikoLowMessage(place, iid, x) {
+export function zaikoLowMessage(place, iid, x, app = false) {
   const u = show(x.unit);
   return {
     title: `【工場の在庫が少ない】${ZAIKO_PLACE[place] || "工場"}`.slice(0, 60),
-    body: [`${show(x.spec)} 残り ${fmt(x.qty)}${u}（知らせる数 ${fmt(x.min)}${u}）`.slice(0, 100), "在庫用に注文してください（台帳の「前と同じに注文」）"].join("\n"),
-    tag: `zaikolow_${iid}`, url: URL_OFFICE + "#zaiko", view: "zaiko",
+    body: [`${show(x.spec)} 残り ${fmt(x.qty)}${u}（知らせる数 ${fmt(x.min)}${u}）`.slice(0, 100), app ? "事務所に、在庫用の注文をたのんでください" : "在庫用に注文してください（台帳の「前と同じに注文」）"].join("\n"),
+    tag: `zaikolow_${iid}`, ...(app ? { url: URL_ZAIKO } : { url: URL_OFFICE + "#zaiko", view: "zaiko" }),
   };
+}
+/** 在庫の通知を、在庫の係の事務所のパソコンと、在庫の係の在庫のアプリへ送る（byUid＝出した端末。その端末と同じ名前の端末にはのぞく）。msgOf(app) で文を作る */
+async function sendZaiko(msgOf, byUid = "") {
+  const [office, app, devices] = await Promise.all([
+    officeTokens("zaiko"), zaikoAppTokens(),
+    byUid ? db().ref("zairyo/devices").get().then(s => s.val() || {}) : Promise.resolve({}),
+  ]);
+  await sendTo(zaikoOutTargets(office, byUid, devices), msgOf(false), undefined, ZAIKO_TTL);
+  await sendTo(zaikoOutTargets(app, byUid, devices), msgOf(true), ZAIKO_TOKENS, ZAIKO_TTL);
 }
 /** 出した端末と同じ名前の端末には送らない（12/5 野村さん：自分のスマホで出したときは、自分のパソコンへの通知はいらない）。
  *  名前は ⚙ 設定の「登録した端末」の名前（野村さんのパソコンもスマホも「野村」） */
@@ -296,13 +335,11 @@ export function zaikoOutTargets(targets, byUid, devices) {
   const nm = String(((devices || {})[byUid] || {}).name || "").trim();
   return targets.filter(x => x.uid !== byUid && !(nm && String(((devices || {})[x.uid] || {}).name || "").trim() === nm));
 }
-/** だれかが在庫から出したら、在庫の係の端末へ（出した端末自身と、同じ名前の端末には送らない） */
+/** だれかが在庫から出したら、在庫の係の端末（事務所のパソコン・在庫のアプリ）へ（出した端末自身と、同じ名前の端末には送らない） */
 export const zairyoNotifyZaikoOut = onValueCreated({ ...OPTS, ref: "/zairyo/zaiko/{place}/log/{id}" }, async event => {
   const g = event.data.val() || {};
   if (g.kind !== "out" || typeof g.at !== "number" || Date.now() - g.at > FRESH_MS) return;
-  const devices = g.byUid ? (await db().ref("zairyo/devices").get()).val() || {} : {};
-  const targets = zaikoOutTargets(await officeTokens("zaiko"), g.byUid, devices);
-  await sendTo(targets, zaikoOutMessage(event.params.place, event.params.id, g), undefined, ZAIKO_TTL);
+  await sendZaiko(app => zaikoOutMessage(event.params.place, event.params.id, g, app), g.byUid || "");
 });
 /** 在庫の品物が変わったら：残りが知らせる数より少なくなったら、在庫の係のパソコンへ1回だけ */
 export const zairyoNotifyZaikoLow = onValueWritten({ ...OPTS, ref: "/zairyo/zaiko/{place}/items/{iid}" }, async event => {
@@ -319,5 +356,5 @@ export const zairyoNotifyZaikoLow = onValueWritten({ ...OPTS, ref: "/zairyo/zaik
   if (!plan.send) return;
   const claim = await db().ref(`${ZAIKO_LOW}/${key}`).transaction(v => (v ? undefined : Date.now()));   // 先に印（2回動いても1回だけ）
   if (!claim.committed) return;
-  await sendTo(await officeTokens("zaiko"), zaikoLowMessage(place, iid, x), undefined, ZAIKO_TTL);
+  await sendZaiko(app => zaikoLowMessage(place, iid, x, app));
 });

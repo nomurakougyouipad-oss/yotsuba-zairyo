@@ -4,6 +4,7 @@
 // - 公開鍵（VAPID）は Firebase の「プロジェクトの設定 → Cloud Messaging → ウェブプッシュ証明書」のもの。秘密ではない
 // - 通知の部品（firebase-messaging）は、使うときだけ読む
 // - 材料屋のアプリ（2-6）：材料屋の端末は /zairyo/notify/supTokens/{トークン} = {uid, sup, name, ua, at} にしまう（同じ部品を使う）
+// - 在庫のアプリ（12/5 案A）：在庫の端末（zr_role zaiko）は /zairyo/notify/zaikoTokens/{トークン} = {uid, name, ua, at} にしまう（事務所の通知は届かない）
 import { ref, set, remove, push, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { app, db, auth } from "./firebase.js";
 import { kikiName } from "./touroku.js";
@@ -13,12 +14,14 @@ const MESSAGING_SDK = "https://www.gstatic.com/firebasejs/12.19.0/firebase-messa
 const TOKEN_KEY = "yotsuba-zairyo-push-token";   // このパソコンのトークン
 const TOKENS = "zairyo/notify/tokens";
 const SUP_TOKENS = "zairyo/notify/supTokens";   // 材料屋の端末（2-6）
+const ZAIKO_TOKENS = "zairyo/notify/zaikoTokens";   // 在庫の端末（12/5）
 
 /** この端末のしまう場所と、そえる中身（材料屋の端末なら材料屋の id も） */
 async function where() {
   const { claims } = await auth.currentUser.getIdTokenResult();
   return claims.zr_role === "sup"
     ? { path: SUP_TOKENS, name: claims.zr_name || "材料屋", extra: { sup: String(claims.zr_sup || "") } }
+    : claims.zr_role === "zaiko" ? { path: ZAIKO_TOKENS, name: claims.zr_name || "在庫", extra: {} }
     : { path: TOKENS, name: claims.zr_name || "事務所", extra: {} };
 }
 const WAIT = { sdk: 20000, sw: 20000, token: 30000, test: 30000 };   // 返事が来ないときに打ち切る長さ

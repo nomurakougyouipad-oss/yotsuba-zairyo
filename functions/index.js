@@ -8,7 +8,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { ServerValue } from "firebase-admin/database";
 import { verifyCode, hashCode, normalizeCode, MIN_LEN } from "./code.js";
-import { db, requireOffice } from "./lib.js";
+import { db, requireOffice, requireRole } from "./lib.js";
 import { supIdByKey } from "./sup.js";
 // 材料屋のアプリ（2回目）：専用リンクの鍵・材料屋ごとの合言葉・図面と写真のダウンロード（2-5）は sup.js
 export { zairyoSupLink, zairyoSupCode, zairyoSupFiles } from "./sup.js";
@@ -20,11 +20,16 @@ export { zairyoAi } from "./ai.js";
 export { zairyoNotifyRequest, zairyoNotifyTest, zairyoNotifyOrder, zairyoRemindRequests, zairyoNotifyZaikoOut, zairyoNotifyZaikoLow } from "./notify.js";   // 在庫の通知（12/4）は zairyoNotifyZaiko…
 // 預かり（11/2 シンプル版）：注文が「届いた」になったら、預かりの残りをへらす（zairyoAzukariUse）は azukari.js
 export { zairyoAzukariUse } from "./azukari.js";
+// 在庫のアプリ（12/5 案A）：在庫用の注文が変わったら「注文中 ○組」を在庫の中に書く（zairyoZaikoOnOrder）は zaiko.js
+export { zairyoZaikoOnOrder } from "./zaiko.js";
 
 setGlobalOptions({ region: "asia-southeast1", maxInstances: 3, memory: "256MiB", timeoutSeconds: 30 });
 initializeApp();
 
-const KINDS = { genba: "genba", office: "office" };
+const KINDS = { genba: "genba", office: "office", zaiko: "zaiko" };   // zaiko＝在庫のアプリの端末（12/5 野村さん 案A。合言葉は在庫の合言葉）
+const CODE_KINDS = { genba: "genba", office: "office" };            // ⚙ 設定から変えられる合言葉（在庫の合言葉は、在庫の係が zairyoZaikoKeeper の change で変える）
+const ZAIKO_HOME = "p2";   // 在庫のアプリの端末は、登録したら伊予工場の在庫の係になる（いまは伊予工場だけ）
+const ZAIKO_PLACES = ["p1", "p2", "p3"];   // 端末を消すときに、係の一覧からもはずす場所
 const NAME_MAX = 20;
 const KIKI_MAX = 40;   // 機種（例 iPhone・ホーム画面）。ページが調べて送ってくる。見分けるためだけに使う
 
@@ -71,7 +76,8 @@ async function staffNames() {
   return Object.keys(v).filter(k => !(v[k] && v[k].hidden)).sort((a, b) => a.localeCompare(b, "ja"));
 }
 
-/** 端末を登録する。data = { kind: "genba" | "office", code, name? }
+/** 端末を登録する。data = { kind: "genba" | "office" | "zaiko", code, name? }
+ *  在庫のアプリ（zaiko・12/5）：合言葉は在庫の合言葉（/config/codes/zaiko）。登録したら、そのまま伊予工場の在庫の係（watch）にする
  *  現場：name がないときは、合言葉が合っているかだけ見て、注文する人の一覧を返す（まだ登録しない）
  *  材料屋（2回目）：data = { kind: "sup", key（専用リンクの鍵）, code（その材料屋の合言葉）, name（だれの端末か）}
  *  返り値：{ needName: true, staff: [名前…] } または { role, name }（材料屋は supName も） */
@@ -98,7 +104,7 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
     if (!name) return { needName: true, staff };
     if (!staff.includes(name)) throw new HttpsError("invalid-argument", "その名前は、注文する人の一覧にありません");
   } else if (!name) {
-    throw new HttpsError("invalid-argument", "このパソコンの名前を入れてください");
+    throw new HttpsError("invalid-argument", kind === "zaiko" ? "この端末の名前を入れてください" : "このパソコンの名前を入れてください");
   }
   if ([...name].length > NAME_MAX) throw new HttpsError("invalid-argument", `名前は${NAME_MAX}文字までにしてください`);
 
@@ -110,6 +116,9 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
   await db().ref(`zairyo/devices/${uid}`).set({
     role: kind, name, registeredAt: ServerValue.TIMESTAMP, seenAt: ServerValue.TIMESTAMP, ...(kiki ? { kiki } : {}),
   });
+  if (kind === "zaiko") {   // 在庫の合言葉が合ったので、そのまま在庫の係にする（zairyoZaikoKeeper の join と同じ形。依頼の通知はもともと届かない）
+    await db().ref(`zairyo/zaiko/${ZAIKO_HOME}/watch/${uid}`).set({ name: name.slice(0, 60), at: ServerValue.TIMESTAMP, noIrai: true, ...(kiki ? { kiki } : {}) });
+  }
   await db().ref(`config/tries/uid/${uid}`).remove();
   return { role: kind, name };
 });
@@ -179,6 +188,8 @@ export const zairyoRemoveDevice = onCall({ invoker: "public" }, async request =>
     if (err.code !== "auth/user-not-found") throw err;
   }
   await db().ref(`zairyo/devices/${uid}`).remove();
+  // 在庫の係の一覧からもはずす（在庫のアプリの端末・係の事務所の端末。12/5）
+  await db().ref().update(Object.fromEntries(ZAIKO_PLACES.map(p => [`zairyo/zaiko/${p}/watch/${uid}`, null])));
   return { removed: d.name || "", role: d.role, by: me.name };
 });
 
@@ -187,7 +198,7 @@ export const zairyoRemoveDevice = onCall({ invoker: "public" }, async request =>
 export const zairyoChangeCode = onCall({ invoker: "public" }, async request => {
   const me = await requireOffice(request);
   const data = request.data || {};
-  const kind = KINDS[data.kind];
+  const kind = CODE_KINDS[data.kind];
   if (!kind) throw new HttpsError("invalid-argument", "どちらの合言葉かがわかりません");
   if ([...normalizeCode(data.code)].length < MIN_LEN) throw new HttpsError("invalid-argument", `合言葉は${MIN_LEN}文字以上にしてください`);
   await db().ref(`config/codes/${kind}`).set({ ...hashCode(data.code), setAt: Date.now(), setBy: me.name });
@@ -199,12 +210,13 @@ export const zairyoChangeCode = onCall({ invoker: "public" }, async request => {
    係の一覧 /zairyo/zaiko/{場所}/watch はサーバーだけが足す（ルールで、端末からは足せない。自分をはずすのと noIrai だけは端末から）。
    在庫の合言葉は /config/codes/zaiko（はじめは持ち主がターミナルで決める：node tools/set-code.mjs の 3。アプリの ⚙ 設定からは決められない）
    data = { action: "join" | "remove" | "change", place, code?, newCode?, uid? }
+   12/5 案A：在庫のアプリの端末（zr_role zaiko）も呼べる（係からはずされたら join でもどる・なくしたスマホを remove・change）
    - join：合言葉が合えば、この端末を係にする（まちがいは登録の合言葉と同じく数えて止める）
    - remove：係の端末が、係の端末をはずす（なくしたスマホなど。自分でもよい）
    - change：係の端末が、今の合言葉を入れて、新しい合言葉にする（もう係の端末は、そのまま） */
 const PLACE_RE = /^p[0-9]{1,3}$/;
 export const zairyoZaikoKeeper = onCall({ invoker: "public" }, async request => {
-  const me = await requireOffice(request);
+  const me = await requireRole(request, ["office", "zaiko"], "事務所のパソコンか、在庫のアプリだけができます");
   const data = request.data || {};
   const place = String(data.place || "");
   if (!PLACE_RE.test(place)) throw new HttpsError("invalid-argument", "場所がわかりません");

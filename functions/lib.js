@@ -14,3 +14,12 @@ export async function requireOffice(request) {
   if (!d || d.role !== "office") throw new HttpsError("permission-denied", "このパソコンの登録が消されています");
   return { uid, name: d.name || "" };
 }
+
+/** 呼んだのが roles のどれかの端末で、登録が消されていないこと（12/5 在庫のアプリ：["office", "zaiko"]）。{uid, name, role} を返す */
+export async function requireRole(request, roles, msg = "この端末ではできません") {
+  const uid = request.auth && request.auth.uid, role = request.auth && request.auth.token.zr_role;
+  if (!uid || !roles.includes(role)) throw new HttpsError("permission-denied", msg);
+  const d = (await db().ref(`zairyo/devices/${uid}`).get()).val();
+  if (!d || d.role !== role) throw new HttpsError("permission-denied", "この端末の登録が消されています");
+  return { uid, name: d.name || "", role };
+}

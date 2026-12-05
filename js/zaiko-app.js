@@ -1,0 +1,173 @@
+// 在庫のアプリ（zaiko.html・12/5 野村さん 案A）── 工場の在庫だけの単体アプリ。ホーム画面の名前「資材便 在庫」・赤いアイコン（12/5 野村さん ②赤）
+// - 入り方：在庫の合言葉と、この端末の名前で登録する（最初の1回だけ）→ 「在庫の端末」（zr_role zaiko）になり、そのまま在庫の係になる
+//   事務所の合言葉はいらない。事務所の端末（パソコン・Android で同じブラウザ）は、在庫の係ならそのまま使える。係でなければ在庫の合言葉で係になる
+// - iPhone はホーム画面のアプリごとに保存場所が別なので、ホーム画面に追加してから、そこで登録する（材料屋のアプリと同じ）
+// - できること：今日（12/5）作ったスマホの在庫の画面と同じ（さがす・棚ごと・品物を足す・足す・出す（数 → 注番 → だれの分）・数を直す・知らせる数・棚を変える・記録）
+//   出さないもの：注文・請求書・お金（在庫用に注文する・前と同じに注文・単価・金額・在庫の金額）。棚卸しは後で（2回目）
+// - 通知：在庫の通知（少なくなった・在庫から出した）だけ届く（/zairyo/notify/zaikoTokens。事務所の依頼などの通知は届かない）
+// - データは今のまま（/zairyo/zaiko）。ルールで、在庫の端末が読めるのは在庫・注文する人・品物一覧・届け先・固定の注番／会社名だけ（注文・お金は読めない）
+import { ref, onValue } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
+import { db, auth, call, watchConnected } from "./firebase.js";
+import { $, esc, toast, initTheme, watchVersion, registerSW } from "./common.js";
+import { whoAmI, register, errorText, isIPhoneBrowser } from "./touroku.js";
+import { pushState, enablePush, disablePush, refreshPush, testPush } from "./tsuuchi.js";
+import { normCatalog } from "./tanomu.js";
+import { ZK_PLACE, PLACE_NAME, zkPath, openZaiko, setZaikoApp } from "./zaiko.js";
+
+initTheme();
+watchVersion();   // 新しいプログラムが出たら、使っていないときに自動で読みなおす
+registerSW();
+const main = $("#main");
+start();
+
+async function start() {
+  main.innerHTML = '<section class="card"><p class="muted">しらべています…</p></section>';
+  let me;
+  try {
+    me = await whoAmI();
+  } catch (ex) {
+    main.innerHTML = `<section class="card"><h2>つながりません</h2><p class="err">${esc(errorText(ex))}</p>
+      <button class="btn big full" type="button" id="retry">もう一度</button></section>`;
+    $("#retry").addEventListener("click", start);
+    return;
+  }
+  if (me && (me.role === "zaiko" || me.role === "office")) return keeperGate(me);
+  showCode(me);
+}
+
+const IPHONE_NOTE = `
+  <section class="card notice">
+    <h2>iPhone の方は、先にホーム画面に追加してください</h2>
+    <ol class="steps">
+      <li>［共有］ボタン（□から↑が出ている形）を押す</li>
+      <li>「ホーム画面に追加」を押す（名前は「資材便 在庫」）</li>
+      <li>ホーム画面にできた「資材便 在庫」を開いて、そこで登録する</li>
+    </ol>
+    <p class="muted">Safari のまま登録すると、ホーム画面のアプリでは登録が消えてしまいます。</p>
+  </section>`;
+
+/** はじめての登録：在庫の合言葉と、この端末の名前 */
+function showCode(me) {
+  $("#who").textContent = "工場の在庫";
+  const other = me && (me.role === "genba" || me.role === "sup");
+  main.innerHTML = `
+    ${isIPhoneBrowser() ? IPHONE_NOTE : ""}
+    <section class="card narrow-card zk-reg">
+      <span class="eyebrow">よつば資材便 在庫（工場の在庫の係のアプリ）</span>
+      <h2>はじめての登録</h2>
+      ${me && me.removed ? '<p class="warn">この端末の登録は消されています。もう一度登録してください。</p>' : ""}
+      ${me && me.lost ? '<p class="warn">この端末に覚えていた登録が、消えていました。もう一度登録してください。</p>' : ""}
+      ${other ? `<p class="warn">この端末は、${me.role === "sup" ? "材料屋" : "現場"}の端末として登録されています。ここで登録すると、在庫のアプリの端末に変わります（${me.role === "sup" ? "材料屋" : "現場"}のアプリは使えなくなります）。</p>` : ""}
+      <form id="codeForm" class="form" novalidate>
+        <div class="field">
+          <label for="code">在庫の合言葉</label>
+          <input id="code" class="inp" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <p class="hint">在庫の係だけが知っている合言葉です（野村さんが決めました）。事務所の合言葉ではありません。</p>
+        </div>
+        <div class="field">
+          <label for="devName">この端末の名前（だれの端末か）</label>
+          <input id="devName" class="inp" type="text" maxlength="20" autocomplete="off" placeholder="例：野村">
+          <p class="hint">人の名前にしてください。同じ名前の端末には「在庫から出しました」の通知を送りません（自分で出したのが自分に届かないように）。</p>
+        </div>
+        <p class="err" id="err" role="alert"></p>
+        <button class="btn primary big full" type="submit" id="go">登録する</button>
+      </form>
+    </section>`;
+  const go = $("#go"), err = $("#err");
+  $("#codeForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const code = $("#code").value, name = $("#devName").value.trim();
+    if (!code.trim()) { err.textContent = "在庫の合言葉を入れてください"; return; }
+    if (!name) { err.textContent = "この端末の名前を入れてください"; return; }
+    go.disabled = true;
+    go.textContent = "登録しています…";
+    err.textContent = "";
+    try {
+      await register("zaiko", code, name);
+      start();
+    } catch (ex) {
+      err.textContent = errorText(ex);
+      go.disabled = false;
+      go.textContent = "登録する";
+    }
+  });
+}
+
+/** 入れるのは在庫の係だけ：この端末が在庫の係（watch/{この端末}）なら在庫の画面。係でなければ、在庫の合言葉で係になる
+ *  - 在庫の端末（zr_role zaiko）：ふつうは登録したときに係になっている。係からはずされたら、ここで合言葉を入れなおす（ルールで、係でない在庫の端末は在庫を読めない）
+ *  - 事務所の端末（パソコン・Android で、事務所のアプリと同じブラウザ）：係ならそのまま使える */
+function keeperGate(me) {
+  $("#who").textContent = `${me.name}・工場の在庫`;
+  main.innerHTML = '<section class="card"><p class="muted">しらべています…</p></section>';
+  let home = false;
+  const off = onValue(ref(db, `${zkPath(ZK_PLACE)}/watch/${uidOf()}`), s => {
+    if (s.val()) { if (!home) { home = true; showHome(me); } return; }
+    if (home) { off(); location.reload(); return; }   // 使っているあいだに係からはずされた
+    main.innerHTML = `
+      <section class="card narrow-card zk-reg">
+        <span class="eyebrow">よつば資材便 在庫</span>
+        <h2>この端末は、在庫の係ではありません</h2>
+        <p class="hint">${me.role === "zaiko" ? `この端末（${esc(me.name)}）は、在庫の係からはずされています。在庫の合言葉を入れると、もどれます。` : `この端末は事務所の端末（${esc(me.name)}）です。在庫の合言葉を入れると在庫の係になって、このアプリを使えます。`}</p>
+        <div class="field"><label for="code">在庫の合言葉</label><input id="code" class="inp" type="password" autocomplete="off"></div>
+        <p class="err" id="err" role="alert"></p>
+        <button class="btn primary big full" type="button" id="go">在庫の係になる</button>
+        ${me.role === "office" ? '<p class="hint mt6"><a href="./jimusho.html">事務所のアプリにもどる</a></p>' : ""}
+      </section>`;
+    $("#go").addEventListener("click", async () => {
+      const code = $("#code").value.trim(), err = $("#err"), go = $("#go");
+      if (!code) { err.textContent = "在庫の合言葉を入れてください"; return; }
+      go.disabled = true; go.textContent = "たしかめています…"; err.textContent = "";
+      try { await call("zairyoZaikoKeeper")({ action: "join", place: ZK_PLACE, code }); toast("この端末を在庫の係にしました"); }
+      catch (ex) { err.textContent = errorText(ex); go.disabled = false; go.textContent = "在庫の係になる"; }
+    });
+  }, ex => { main.innerHTML = `<section class="card"><p class="err">在庫を読めませんでした（${esc(errorText(ex))}）</p></section>`; });
+}
+const uidOf = () => (auth.currentUser ? auth.currentUser.uid : "");
+
+/** 在庫の画面（在庫だけ。注文・お金は出さない） */
+function showHome(me) {
+  $("#who").textContent = `${me.name}・在庫の係`;
+  setZaikoApp(true, me.role);
+  main.innerHTML = `
+    <section class="card zk-apphead"><div class="sup-push" id="zkPush"></div></section>
+    <p class="warn" id="zkNet" role="status" hidden>サーバーとつながっていません。電波やネットをたしかめてください（つながると、自動でつなぎなおします）。</p>
+    <div id="zkRoot"></div>`;
+  // サーバーとつながっているか：5秒以上とぎれたら知らせる
+  let online = true, netTimer = 0;
+  watchConnected(on => {
+    online = on;
+    clearTimeout(netTimer);
+    if (on) $("#zkNet").hidden = true;
+    else netTimer = setTimeout(() => { $("#zkNet").hidden = online; }, 5000);
+  });
+  // 通知：オフ・オン・使えない
+  const drawPush = (busy = "") => {
+    const st = pushState(), el = $("#zkPush");
+    el.innerHTML = st === "on" ? `<div class="row push-row"><span>在庫の通知：<b>オン</b></span>
+        <button type="button" class="btn" data-push="test"${busy ? " disabled" : ""}>${busy === "test" ? "送っています…" : "ためしに送る"}</button>
+        <button type="button" class="linkbtn muted" data-push="off"${busy ? " disabled" : ""}>オフにする</button></div>`
+      : st === "off" ? `<div class="row push-row"><span>在庫の通知：<b>まだオフ</b></span>
+        <button type="button" class="btn primary" data-push="on"${busy ? " disabled" : ""}>${busy === "on" ? "オンにしています…" : "通知をオンにする"}</button></div>
+        <p class="hint">工場の在庫が少なくなったとき・だれかが在庫から出したときに、この端末に知らせます。</p>`
+      : st === "blocked" ? '<p class="hint">通知が止められています。スマホ（またはブラウザ）の設定で、このアプリの通知を許可してください。</p>'
+      : '<p class="hint">この端末・このブラウザでは、通知を使えません。iPhone は「ホーム画面に追加」した「資材便 在庫」で開くと使えます。</p>';
+  };
+  drawPush();
+  refreshPush().catch(() => { });   // オンのときは、だまって受け取り番号を新しくする
+  $("#zkPush").addEventListener("click", async e => {
+    const b = e.target.closest("[data-push]");
+    if (!b || b.disabled) return;
+    const act = b.dataset.push;
+    drawPush(act);
+    try {
+      if (act === "on") { await enablePush(); toast("通知をオンにしました。「ためしに送る」で、届くかたしかめられます"); }
+      else if (act === "off") { await disablePush(); toast("通知をオフにしました"); }
+      else { const r = await testPush(); toast(r.ok ? "ためしの通知を送りました（数秒で届きます）" : `送れませんでした（${r.error}）`); }
+    } catch (ex) { toast(errorText(ex)); }
+    drawPush();
+  });
+  // 品物一覧（品物を足すの「種類」）
+  const opts = { place: ZK_PLACE, me, catalog: null, places: { [ZK_PLACE]: { name: PLACE_NAME[ZK_PLACE] } }, root: $("#zkRoot") };
+  onValue(ref(db, "zairyo/master/catalog"), s => { opts.catalog = normCatalog(s.val()); }, () => { });
+  openZaiko(opts);
+}

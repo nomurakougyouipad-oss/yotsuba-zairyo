@@ -733,6 +733,7 @@ function devHTML() {
       <div class="block"><h3>${title}（${xs.length}台）</h3>
         ${xs.length ? `<ul class="devs">${xs.map(([uid, d]) => devRow(uid, d, uid === meUid)).join("")}</ul>` : '<p class="muted">まだありません。</p>'}
         ${twice ? `<p class="hint">同じ名前が2つ以上あるときは、登録した日時で見分けてください。使わなくなった${role === "genba" ? "スマホ" : "端末"}は消します。${role === "genba" ? "iPhone では、Safari とホーム画面の「よつば資材便」が、別々の端末として登録されます。" : ""}</p>` : ""}
+        ${role === "zaiko" ? '<p class="hint">在庫のアプリ（資材便 在庫）を、在庫の合言葉で登録した端末です。消すと、在庫の係からもはずれます。</p>' : ""}
       </div>`;
   };
   return `
@@ -740,6 +741,7 @@ function devHTML() {
     <p class="hint">機種（例 iPhone・ホーム画面）と最後に開いた日は、その端末でアプリを開いたときに入ります（前から登録してある端末は、次に開いたときから）。</p>
     ${group("genba", "現場のスマホ")}
     ${group("office", "事務所のパソコン")}
+    ${Object.values(S.dev).some(d => d && d.role === "zaiko") ? group("zaiko", "在庫のアプリの端末") : ""}
     ${Object.values(S.dev).some(d => d && d.role === "sup") ? group("sup", "材料屋の端末") : ""}
     ${codeHTML()}`;
 }
