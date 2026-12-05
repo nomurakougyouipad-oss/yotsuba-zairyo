@@ -1,5 +1,5 @@
 {
- "v": "94f10db171",
+ "v": "b73cf4ed12",
  "files": [
   "js/ai-kurabe.js",
   "js/azukari.js",
@@ -10,6 +10,7 @@
   "js/fairu.js",
   "js/fax.js",
   "js/firebase.js",
+  "js/flange.js",
   "js/genba-app.js",
   "js/genba.js",
   "js/hyou.js",

@@ -80,7 +80,8 @@ async function catalogItems() {
   const item = new Map();
   for (const c of arr(raw.cats)) {
     for (const it of arr(c.items)) {
-      if (it.free || it.hidden) continue;
+      // 表からえらぶ品物（配管用ボルト・ナット（フランジ用）calc。12/5）も入れない（LINE の品名は六角ボルトに当てる）
+      if (it.free || it.hidden || it.calc) continue;
       item.set(`${c.id}:${it.id}`, { name: it.name, tpl: it.tpl || "", unit: it.unit || "", opts: arr(it.opts).map(o => [o[0], arr(o[1]), !!o[2]]), when: it.when || {} });
     }
   }

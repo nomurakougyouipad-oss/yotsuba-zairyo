@@ -204,6 +204,17 @@ h1{margin:0;font-size:20px;font-weight:800;letter-spacing:.04em;line-height:1.2}
 .ibtns > div.mini{border-top:1px solid var(--line);padding-top:10px}
 .chint summary{cursor:pointer;font-weight:700;color:var(--blue);min-height:32px;display:flex;align-items:center}
 .chint[open]{display:flex;flex-direction:column;gap:6px;padding-left:10px;border-left:3px solid var(--line)}
+/* ⚙ 設定：配管用ボルト・ナット（フランジ用）の表（12/5） */
+.fbt-wrap{overflow-x:auto}
+.fbt{border-collapse:collapse;width:100%;min-width:600px}
+.fbt th,.fbt td{padding:3px 4px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:middle}
+.fbt thead th{color:var(--muted);font-weight:700;white-space:nowrap}
+.fbt tbody th{font-family:var(--f-num);font-size:15px;white-space:nowrap}
+.fbt .inp{min-height:36px;padding:4px 8px;width:100%;background:var(--surface)}
+.fbt .inp.num{width:5.5em;font-family:var(--f-num)}
+.fbt td:last-child{white-space:nowrap}
+.fb-add{flex-wrap:wrap}
+.chip-add.fb-add .inp{width:7.5em}
 @media (max-width:640px){
   .krow{grid-template-columns:5.8em minmax(0,1fr)}
   .kname-wrap{flex-wrap:wrap}
@@ -653,6 +664,14 @@ ul.plain{margin:0;padding-left:1.2em}
 .preview{background:var(--surface2);border-radius:10px;padding:10px 12px}
 .preview .lab{font-size:12px;color:var(--muted);font-weight:700}
 .preview p{margin:2px 0 0;font-weight:800;font-size:15px;overflow-wrap:anywhere}
+/* 配管用ボルト・ナット（フランジ用。12/5）：表から出したボルトを大きく */
+.fb-unit{font-weight:800;font-size:16px}
+.fb-res{display:flex;flex-direction:column;gap:2px;border:2px solid var(--amber-btn);border-radius:10px;padding:10px 12px;background:var(--surface2)}
+.fb-res .lab{font-size:12px;color:var(--muted);font-weight:700}
+.fb-big{font-size:22px;font-weight:800;color:var(--amber);font-family:var(--f-num);letter-spacing:.02em}
+.fb-calc{font-size:16px;font-weight:700}
+.fb-calc b{font-size:20px;font-family:var(--f-num)}
+.fb-warn{margin:0;font-size:13px;color:var(--muted);line-height:1.6;padding-left:10px;border-left:3px solid var(--line)}
 .ta{resize:vertical;line-height:1.6}
 
 /* つながりのたしかめ */

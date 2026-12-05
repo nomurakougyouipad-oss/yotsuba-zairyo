@@ -169,7 +169,8 @@ export function startGenbaApp(main, me) {
     const cat = cats.find(c => c.id === st.cat);
     return tabs + `
       <div class="tiles">${cat.items.map(it => {
-        const key = `${cat.id}:${it.id}`, n = st.cart.lines.filter(l => l.key === key).length;
+        // 配管用ボルト・ナット（フランジ用。12/5）から入れた行は、六角ボルトでなく、そちらに数える
+        const key = `${cat.id}:${it.id}`, n = st.cart.lines.filter(l => (l.fb ? l.fb.item === key : l.key === key)).length;
         return `
           <button type="button" class="tile" data-item="${esc(key)}">
             <span class="t-name">${esc(it.name).replace(/・/g, "・<wbr>")}</span>

@@ -4,6 +4,7 @@
 // - 「自由に書く」と「金物」には、お店で探すボタン・写真（4枚まで）・お店のページのリンク（11章 6。js/shashin.js）
 import { esc, toast, openSheet, closeSheet, saveDraft, clearDraft } from "./common.js";
 import { SHOPS, MAX_PHOTOS, safeLink, linkLabel, pageLink, isImageLink, photoPicker, deletePhoto } from "./shashin.js";
+import { fbTarget, openFlange } from "./flange.js";
 
 /* ---------- 品物一覧 ---------- */
 const arr = v => (Array.isArray(v) ? v : Object.values(v || {})).filter(x => x != null);
@@ -118,6 +119,9 @@ const newUid = () => Date.now().toString(36) + Math.random().toString(36).slice(
  *  書いている間は、中身をいつも端末にしまう（お店からもどってアプリが開きなおしても、この画面にもどすため） */
 export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
   // o（事務所の預かりの台帳から使うとき。11/2）：label＝下のボタンの名前、noDraft＝書きかけをしまわない、noWeb＝ネットでさがす・写真・リンクを出さない、onCancel＝えらばずに閉じたとき
+  // 配管用ボルト・ナット（フランジ用。12/5）は、表からえらぶ画面（js/flange.js）。そこから入れた六角ボルトの行をなおすときも、その画面
+  const fk = fbTarget(catalog, key, src, draft);
+  if (fk) return openFlange(catalog, fk, src, onSave, draft, o, buildSpec);
   const it = catalog.item.get(key);
   if (!it) { toast("この品物は、もう一覧にありません"); if (!o.noDraft) clearDraft(); return; }
   const from = draft || src;

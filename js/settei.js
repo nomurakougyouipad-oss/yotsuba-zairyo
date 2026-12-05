@@ -13,6 +13,7 @@ import { printFax } from "./fax.js";
 import { SHOPS } from "./shashin.js";
 import { normCatalog, buildSpec, rowDef, dropHidden, chipHint, TEE_RT } from "./tanomu.js";
 import { isLineOrder, shimeOf, shimeText } from "./chumon.js";
+import { FB_CALC, FB_WARN, fbMats } from "./flange.js";
 
 const TABS = [["sup", "材料屋"], ["kaisha", "注番の会社"], ["staff", "注文する人"], ["place", "届け先"], ["catalog", "品物一覧"], ["dev", "登録した端末"], ["memo", "覚えた当て方"], ["notify", "通知"], ["company", "会社・注文書"], ["backup", "バックアップ"], ["ai", "AI"]];
 const TAB_KEY = "yotsuba-zairyo-settab";
@@ -380,9 +381,9 @@ function catalogHTML() {
         <label class="mini">この種類のいつもの材料屋
           <select class="inp" data-edit="catsup" data-ci="${ci}">${options(c.sup, "決めない")}</select></label>
         <ul class="ilist">${entries(c.items).map(([ii, it]) => `
-          <li class="${it.hidden ? "hid" : ""}"><span class="iname"><b>${esc(it.name)}</b>${it.sub ? ` <span class="muted">${esc(it.sub)}</span>` : ""} <span class="muted">（${esc(it.unit || "")}）</span>${it.hidden ? ' <span class="tag">かくしている</span>' : ""}</span>
+          <li class="${it.hidden ? "hid" : ""}"><span class="iname"><b>${esc(it.name)}</b>${it.sub ? ` <span class="muted">${esc(it.sub)}</span>` : ""} <span class="muted">（${esc(it.calc === FB_CALC ? "組" : it.unit || "")}）</span>${it.hidden ? ' <span class="tag">かくしている</span>' : ""}</span>
             <select class="inp" data-edit="itemsup" data-ci="${ci}" data-ii="${ii}" aria-label="${esc(it.name)} のいつもの材料屋">${options(it.sup, "種類と同じ")}</select>
-            ${it.free ? "" : btnEditor(ci, ii, it)}</li>`).join("")}
+            ${it.free ? "" : it.calc === FB_CALC ? fbEditor(ci, ii, it) : btnEditor(ci, ii, it)}</li>`).join("")}
         </ul>
         <form class="kadd" data-form="itemadd" data-ci="${ci}">
           <input id="ia-${ci}" class="inp" maxlength="30" autocomplete="off" placeholder="足す品物の名前" aria-label="${esc(c.name)} に足す品物の名前">
@@ -575,6 +576,62 @@ function btnEditor(ci, ii, it) {
       <button type="button" class="linkbtn" data-ihide="${ci}" data-ii="${ii}">${it.hidden ? "スマホに出す" : "この品物をかくす（スマホに出さない）"}</button>
     </details>`;
 }
+
+/** 配管用ボルト・ナット（フランジ用。12/5）の「表を直す」：圧力ごとの表（配管の太さ → ボルトの太さ・長さ・1か所の本数・メモ）、
+ *  材質のボタン、はじめにえらんでおく圧力、スマホに出す注意。表は it.table（[{p, a, d, n, len, memo}]。js/flange.js） */
+function fbEditor(ci, ii, it) {
+  const at = `data-ci="${ci}" data-ii="${ii}"`, id = `${ci}-${ii}`;
+  const rows = entries(it.table);
+  const presses = [...new Set(rows.map(([, r]) => String(r.p || "")).filter(Boolean))];
+  const pdef = presses.includes(it.pressDef) ? it.pressDef : presses.includes("10K") ? "10K" : presses[0] || "";
+  const cell = (ri, r, f, label, extra = "") =>
+    `<input class="inp${f === "memo" ? "" : " num"}" data-edit="fbcell" ${at} data-ri="${ri}" data-f="${f}" value="${esc(r[f] ?? "")}" aria-label="${esc(`${r.p} ${r.a} の${label}`)}" ${extra}>`;
+  return `
+    <details class="ibtns" id="fb-${id}"><summary>表を直す（圧力・配管の太さ → ボルト）</summary>
+      <span class="hint">スマホで圧力と配管の太さをえらぶと、この表のボルトを「六角ボルト（B,N）」として入れます（数＝1か所の本数 × フランジの数）。長さは、フランジどうし（ガスケット3mm・座金なし）のときの長さです。ますを直すと、すぐスマホに出ます。</span>
+      <label class="mini">品物の下の小さい字
+        <input class="inp" data-edit="isub" ${at} value="${esc(it.sub || "")}" maxlength="30" placeholder="（書かない）"></label>
+      <label class="mini">材質のボタン（「、」で区切る。はじめの1つを、はじめからえらんでおきます）
+        <input class="inp" data-edit="fbmats" ${at} value="${esc(fbMats(it).join("、"))}" maxlength="80"></label>
+      <label class="mini">はじめにえらんでおく圧力
+        <select class="inp" data-edit="fbpdef" ${at}>${presses.map(p => `<option${p === pdef ? " selected" : ""}>${esc(p)}</option>`).join("")}</select></label>
+      <label class="mini">スマホに出す注意
+        <textarea class="inp ta" data-edit="fbwarn" ${at} rows="2" maxlength="200">${esc(it.warn || FB_WARN)}</textarea></label>
+      ${presses.map(p => {
+        const list = rows.filter(([, r]) => r.p === p);
+        return `
+        <details class="chint" id="fbp-${id}-${esc(p)}"><summary>${esc(p)} の表（${list.length}行）</summary>
+          <div class="fbt-wrap"><table class="fbt">
+            <thead><tr><th>配管の太さ</th><th>ボルトの太さ</th><th>長さ（mm）</th><th>1か所の本数</th><th>メモ（事務所だけ）</th><th></th></tr></thead>
+            <tbody>${list.map(([ri, r]) => {
+              const k = `fb:${id}-${ri}`;
+              return `
+              <tr><th>${esc(r.a)}</th>
+                <td>${cell(ri, r, "d", "ボルトの太さ", 'maxlength="4"')}</td>
+                <td>${cell(ri, r, "len", "長さ", 'maxlength="3" inputmode="numeric"')}</td>
+                <td>${cell(ri, r, "n", "1か所の本数", 'maxlength="2" inputmode="numeric"')}</td>
+                <td>${cell(ri, r, "memo", "メモ", 'maxlength="80"')}</td>
+                <td>${ask === k
+                  ? `<button type="button" class="linkbtn" data-fbdel="${ci}" data-ii="${ii}" data-ri="${ri}">本当に消す</button> <button type="button" class="linkbtn muted" data-fbno>やめる</button>`
+                  : `<button type="button" class="linkbtn muted" data-fbdel="${ci}" data-ii="${ii}" data-ri="${ri}">消す</button>`}</td></tr>`;
+            }).join("")}
+            </tbody></table></div>
+        </details>`;
+      }).join("")}
+      <form class="chip-add fb-add" data-form="fbadd" ${at}>
+        <input id="fba-p-${id}" class="inp" maxlength="5" autocomplete="off" placeholder="圧力 例 10K" aria-label="足す行の圧力">
+        <input id="fba-a-${id}" class="inp" maxlength="5" autocomplete="off" placeholder="太さ 例 25A" aria-label="足す行の配管の太さ">
+        <input id="fba-d-${id}" class="inp" maxlength="4" autocomplete="off" placeholder="ボルト 例 M16" aria-label="足す行のボルトの太さ">
+        <input id="fba-len-${id}" class="inp" maxlength="3" inputmode="numeric" autocomplete="off" placeholder="長さ 例 55" aria-label="足す行の長さ（mm）">
+        <input id="fba-n-${id}" class="inp" maxlength="2" inputmode="numeric" autocomplete="off" placeholder="本数 例 4" aria-label="足す行の1か所の本数">
+        <button class="btn">行を足す</button>
+      </form>
+      <button type="button" class="linkbtn" data-ihide="${ci}" data-ii="${ii}">${it.hidden ? "スマホに出す" : "この品物をかくす（スマホに出さない）"}</button>
+    </details>`;
+}
+/** 表のますの字をそろえる（全角→半角・大文字。「16」だけなら「M16」） */
+const fbBoltIn = s => { const v = z2h(s).toUpperCase().replace(/\s/g, ""); return /^\d+$/.test(v) ? "M" + v : v; };
+const fbIntIn = (s, max) => { const n = Number(z2h(s).trim()); return Number.isInteger(n) && n >= 1 && n <= max ? n : null; };
 
 /* ==================== 登録した端末・合言葉（11章 8） ==================== */
 const when = ms => { const d = new Date(ms); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -1009,6 +1066,19 @@ async function onClick(e) {
     await update(ref(db, base), { opts: rows.length ? rowsForDb(rows) : null, tpl,
       when: Object.keys(when).length ? when : null, def: Object.keys(def).length ? def : null, hints: Object.keys(hints).length ? hints : null });
     toast(`${it.name} の「${label}」の行を外しました`);
+  } else if (d.fbdel) {
+    // 配管用ボルト・ナット（フランジ用）の表の行を消す（2回押す。12/5）
+    const k = `fb:${d.fbdel}-${d.ii}-${d.ri}`;
+    if (ask !== k) { ask = k; draw(true); return; }
+    ask = "";
+    const { it, base } = itemOf(d.fbdel, d.ii), rows = entries(it.table), gone = (rows.find(([ri]) => ri === d.ri) || [])[1];
+    if (!gone) { draw(true); return; }
+    if (rows.length <= 1) { draw(true); toast("表の行を全部は消せません（スマホで使えなくなるので、品物をかくしてください）"); return; }
+    await set(ref(db, `${base}/table`), rows.filter(([ri]) => ri !== d.ri).map(([, r]) => r));
+    toast(`${gone.p} ${gone.a} の行を消しました`);
+  } else if ("fbno" in d) {
+    ask = "";
+    draw(true);
   } else if (d.ihide) {
     const { it, base } = itemOf(d.ihide, d.ii);
     await update(ref(db, base), { hidden: it.hidden ? null : true });
@@ -1120,6 +1190,35 @@ async function onChange(e) {
     if (val && bad && bad(val)) { toast("形がちがいます。たしかめてください"); return; }
     await set(ref(db, k === "phrases" ? `${PATH.info}/phrases` : `${PATH.info}/company/${k}`), val || null);
     toast("会社・注文書の設定を直しました");
+  } else if (d.edit === "fbcell") {
+    // 配管用ボルト・ナット（フランジ用）の表のます（12/5）。形がちがえば、もとにもどす
+    const { it, base } = itemOf(d.ci, d.ii), r = (entries(it.table).find(([ri]) => ri === d.ri) || [])[1];
+    if (!r) return;
+    const label = { d: "ボルトの太さ", len: "長さ", n: "1か所の本数", memo: "メモ" }[d.f];
+    if (!label) return;
+    const back = msg => { t.value = r[d.f] ?? ""; toast(msg); };
+    let val = v || null;
+    if (d.f === "d") { val = fbBoltIn(v); if (!/^M\d{1,2}$/.test(val)) return back("ボルトの太さは M16 のように書いてください"); }
+    if (d.f === "len") { val = fbIntIn(v, 999); if (val == null) return back("長さは 55 のような数（mm）で書いてください"); }
+    if (d.f === "n") { val = fbIntIn(v, 99); if (val == null) return back("1か所の本数は 4 のような数で書いてください"); }
+    if ((r[d.f] ?? null) === val) { t.value = val ?? ""; return; }
+    await set(ref(db, `${base}/table/${d.ri}/${d.f}`), val);
+    toast(`${r.p} ${r.a} の${label}を直しました`);
+  } else if (d.edit === "fbmats") {
+    const { it, base } = itemOf(d.ci, d.ii);
+    const list = [...new Set(z2h(v).split(/[、,\s]+/).map(x => x.trim()).filter(Boolean))];
+    if (!list.length) { t.value = fbMats(it).join("、"); toast("材質のボタンを1つ以上書いてください"); return; }
+    await set(ref(db, `${base}/mats`), list);
+    toast(`${it.name} の材質のボタンを「${list.join("・")}」にしました`);
+  } else if (d.edit === "fbpdef") {
+    const { it, base } = itemOf(d.ci, d.ii);
+    await set(ref(db, `${base}/pressDef`), v || null);
+    toast(`${it.name} で、はじめから ${v} をえらんでおきます`);
+  } else if (d.edit === "fbwarn") {
+    const { it, base } = itemOf(d.ci, d.ii);
+    if (!v) t.value = FB_WARN;   // 空にしたら、はじめの字を出す
+    await set(ref(db, `${base}/warn`), v && v !== FB_WARN ? v : null);
+    toast(v ? `${it.name} の注意を直しました` : `${it.name} の注意を、はじめの字にもどしました`);
   } else if (d.edit === "isub") {
     const { it, base } = itemOf(d.ci, d.ii);
     await set(ref(db, `${base}/sub`), v || null);
@@ -1228,6 +1327,24 @@ async function onSubmit(form) {
     const tpl = String(it.tpl || it.name).includes(`{${label}}`) ? it.tpl : `${it.tpl || it.name} {${label}}`.trim();
     await update(ref(db, base), { opts: rowsForDb([...rows, [label, [], false]]), tpl });
     toast(`${it.name} に「${label}」の行を足しました。ボタンを足してください`);
+  } else if (kind === "fbadd") {
+    // 配管用ボルト・ナット（フランジ用）の表に行を足す（12/5）。圧力の順（はじめて出た順）→ 配管の太さの小さい順に並べなおす
+    const { ci, ii } = form.dataset, { it, base } = itemOf(ci, ii), id = `${ci}-${ii}`;
+    const up = x => z2h(val(x)).toUpperCase().replace(/\s/g, "");
+    const p = up(`fba-p-${id}`), a = up(`fba-a-${id}`), dd = fbBoltIn(val(`fba-d-${id}`));
+    const len = fbIntIn(val(`fba-len-${id}`), 999), n = fbIntIn(val(`fba-n-${id}`), 99);
+    if (!/^\d+K$/.test(p)) return toast("圧力は 10K のように書いてください");
+    if (!/^\d+A$/.test(a)) return toast("配管の太さは 25A のように書いてください");
+    if (!/^M\d{1,2}$/.test(dd)) return toast("ボルトの太さは M16 のように書いてください");
+    if (len == null) return toast("長さは 55 のような数（mm）で書いてください");
+    if (n == null) return toast("1か所の本数は 4 のような数で書いてください");
+    const rows = entries(it.table).map(([, r]) => r);
+    if (rows.some(r => r.p === p && r.a === a)) return toast(`${p} ${a} は、もう表にあります（表のますを直してください）`);
+    const order = [...new Set([...rows.map(r => r.p), p])];
+    const next = [...rows, { p, a, d: dd, n, len }].sort((x, y) => order.indexOf(x.p) - order.indexOf(y.p) || parseFloat(x.a) - parseFloat(y.a));
+    clear(`fba-p-${id}`, `fba-a-${id}`, `fba-d-${id}`, `fba-len-${id}`, `fba-n-${id}`);
+    await set(ref(db, `${base}/table`), next);
+    toast(`${p} ${a}（${dd}×${len}・1か所 ${n}本）を表に足しました`);
   } else if (kind === "itemadd") {
     const ci = form.dataset.ci, c = S.catalog.cats[ci];
     const name = val(`ia-${ci}`), unit = $(`#iu-${ci}`, form).value;

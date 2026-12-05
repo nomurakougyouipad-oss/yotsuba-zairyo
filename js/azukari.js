@@ -120,7 +120,7 @@ function addHTML(opts, st) {
     return `<div class="block az-add"><h3>預かりに足す：品物をえらぶ</h3>
       ${!c ? '<p class="muted">品物の一覧を読んでいます…（読めないときは、下の「一覧にない品物」から手で書いてください）</p>'
         : `<div class="pick az-cats">${cats.map(x => `<button type="button" data-az="cat" data-cat="${esc(x.id)}" aria-pressed="${cat && x.id === cat.id}">${esc(x.name)}</button>`).join("")}</div>
-          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden).map(it => `<button type="button" class="btn" data-az="item" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
+          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden && !it.calc).map(it => `<button type="button" class="btn" data-az="item" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
       <div class="row"><button type="button" class="linkbtn" data-az="manual">一覧にない品物（手で書く）</button><button type="button" class="btn" data-az="cancel">やめる</button></div></div>`;
   }
   const units = (c && c.units.length ? c.units : ["本", "枚", "個", "組", "kg", "m"]);

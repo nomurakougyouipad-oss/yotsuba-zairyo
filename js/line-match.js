@@ -395,7 +395,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
   function editorHTML(r, i) {
     const e = r.ed, it = e.key ? ITEM.get(e.key) : null;
     const kind = `<select class="inp" data-mek="${i}" aria-label="品物"><option value="">一覧にない品物（文のまま）</option>` +
-      catalog.cats.map(c => `<optgroup label="${esc(c.name)}">` + c.items.filter(x => !x.free).map(x => {
+      catalog.cats.map(c => `<optgroup label="${esc(c.name)}">` + c.items.filter(x => !x.free && !x.calc).map(x => {   // 表からえらぶ品物（フランジ用ボルト。12/5）は出さない（六角ボルトをえらぶ）
         const k = `${c.id}:${x.id}`;
         return `<option value="${esc(k)}"${e.key === k ? " selected" : ""}>${esc(x.name)}</option>`;
       }).join("") + "</optgroup>").join("") + "</select>";

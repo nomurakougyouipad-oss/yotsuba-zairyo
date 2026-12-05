@@ -406,7 +406,7 @@ function addItemHTML(opts, st) {
     return `<div class="block az-add"><h3>在庫の品物を足す：品物をえらぶ</h3>
       ${!c ? '<p class="muted">品物の一覧を読んでいます…</p>'
         : `<div class="pick az-cats">${cats.map(x => `<button type="button" data-zk="cat" data-cat="${esc(x.id)}" aria-pressed="${cat && x.id === cat.id}">${esc(x.name)}</button>`).join("")}</div>
-          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden && !it.free).map(it => `<button type="button" class="btn" data-zk="pickitem" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
+          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden && !it.free && !it.calc).map(it => `<button type="button" class="btn" data-zk="pickitem" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
       <p class="hint">現場と同じ画面でえらぶと、現場の依頼の品物と合いやすくなります（「工場に在庫あり」が出ます）。</p>
       <div class="row"><button type="button" class="linkbtn" data-zk="manual">一覧にない品物（手で書く）</button><button type="button" class="btn" data-zk="cancel">やめる</button></div></div>`;
   }
