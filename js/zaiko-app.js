@@ -123,13 +123,14 @@ function keeperGate(me) {
   }, ex => { main.innerHTML = `<section class="card"><p class="err">在庫を読めませんでした（${esc(errorText(ex))}）</p></section>`; });
 }
 const uidOf = () => (auth.currentUser ? auth.currentUser.uid : "");
+// ⚙ の形（歯車）
+const GEAR = "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z";
 
 /** 在庫の画面（在庫だけ。注文・お金は出さない） */
 function showHome(me) {
   $("#who").textContent = `${me.name}・在庫の係`;
   setZaikoApp(true, me.role);
   main.innerHTML = `
-    <section class="card zk-apphead"><div class="sup-push" id="zkPush"></div></section>
     <p class="warn" id="zkNet" role="status" hidden>サーバーとつながっていません。電波やネットをたしかめてください（つながると、自動でつなぎなおします）。</p>
     <div id="zkRoot"></div>`;
   // サーバーとつながっているか：5秒以上とぎれたら知らせる
@@ -140,9 +141,28 @@ function showHome(me) {
     if (on) $("#zkNet").hidden = true;
     else netTimer = setTimeout(() => { $("#zkNet").hidden = online; }, 5000);
   });
-  // 通知：オフ・オン・使えない
-  const drawPush = (busy = "") => {
+  // ⚙ 設定（12/5 野村さん）：右上（☀／☾ の横）。押すと在庫の通知と、この端末のこと。通知がオンでないときは小さいオレンジの点
+  let gear = $("#zkGear");
+  if (!gear) {
+    gear = document.createElement("button");
+    gear.type = "button"; gear.id = "zkGear"; gear.className = "zk-gear";
+    gear.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="${GEAR}"/></svg><span class="zk-gdot" hidden></span>`;
+    document.querySelector(".top .theme").after(gear);
+    gear.addEventListener("click", () => { if (opts.toggleSet) drawGear(opts.toggleSet()); });
+  }
+  const drawGear = (open = gear.getAttribute("aria-pressed") === "true") => {
+    const off = pushState() !== "on";
+    gear.querySelector(".zk-gdot").hidden = !off;
+    gear.setAttribute("aria-pressed", String(open));
+    gear.setAttribute("aria-label", `設定（在庫の通知・この端末）${off ? "。通知がオフです" : ""}`);
+  };
+  // 通知：オフ・オン・使えない（⚙ 設定の中の #zkPush に書く）
+  let pushBusy = "";
+  const drawPush = (busy = pushBusy) => {
+    pushBusy = busy;
+    drawGear();
     const st = pushState(), el = $("#zkPush");
+    if (!el) return;
     el.innerHTML = st === "on" ? `<div class="row push-row"><span>在庫の通知：<b>オン</b></span>
         <button type="button" class="btn" data-push="test"${busy ? " disabled" : ""}>${busy === "test" ? "送っています…" : "ためしに送る"}</button>
         <button type="button" class="linkbtn muted" data-push="off"${busy ? " disabled" : ""}>オフにする</button></div>`
@@ -154,7 +174,7 @@ function showHome(me) {
   };
   drawPush();
   refreshPush().catch(() => { });   // オンのときは、だまって受け取り番号を新しくする
-  $("#zkPush").addEventListener("click", async e => {
+  $("#zkRoot").addEventListener("click", async e => {
     const b = e.target.closest("[data-push]");
     if (!b || b.disabled) return;
     const act = b.dataset.push;
@@ -164,10 +184,11 @@ function showHome(me) {
       else if (act === "off") { await disablePush(); toast("通知をオフにしました"); }
       else { const r = await testPush(); toast(r.ok ? "ためしの通知を送りました（数秒で届きます）" : `送れませんでした（${r.error}）`); }
     } catch (ex) { toast(errorText(ex)); }
-    drawPush();
+    drawPush("");
   });
   // 品物一覧（品物を足すの「種類」・一覧の種類のタブとまとめた行）
-  const opts = { place: ZK_PLACE, me, catalog: null, places: { [ZK_PLACE]: { name: PLACE_NAME[ZK_PLACE] } }, root: $("#zkRoot") };
+  const opts = { place: ZK_PLACE, me, catalog: null, places: { [ZK_PLACE]: { name: PLACE_NAME[ZK_PLACE] } }, root: $("#zkRoot"),
+    afterDraw: (w, ui) => { drawGear(!!ui.set); if (ui.set) drawPush(); } };   // かきなおしたら、設定の通知の欄と ⚙ のようす
   onValue(ref(db, "zairyo/master/catalog"), s => { opts.catalog = normCatalog(s.val()); if (opts.redraw) opts.redraw(); }, () => { });   // 読んだら種類のタブを出す（12/5）
   openZaiko(opts);
 }

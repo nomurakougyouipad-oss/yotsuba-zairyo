@@ -102,6 +102,8 @@ export const isLow = x => x && x.min != null && Number(x.qty) < Number(x.min);
 const everIn = x => Object.keys((x && x.lots) || {}).length > 0;
 export const zkStarted = z => zkItems(z).some(([, x]) => everIn(x));
 /** 最初の画面に出す「少ない」品物：1回でも在庫が入っていて、在庫用に注文して届くのを待っていない（注文中でない）もの */
+/** 在庫のアプリで「少ない」に数える品物（12/5 野村さん：事務所の最初の画面の箱と同じ決まり。1回でも在庫が入っていて、注文中でない）。事務所の台帳は今までどおり */
+const lowOf = (z, iid, x) => (APP ? isLow(x) && everIn(x) && !(Number(((z && z.onOrder) || {})[iid]) > 0) : isLow(x));
 export const lowItems = (z, orders, place = ZK_PLACE) => zkItems(z).filter(([iid, x]) => isLow(x) && everIn(x) && !(orders && onOrder(orders, place, iid) > 0));
 /** 今月の棚卸しがまだ（1回でも在庫が入っていて、今月1日より前にしかしていない） */
 export function tanaDue(z) {
@@ -361,8 +363,17 @@ export function openZaiko(opts, ui = {}) {
       delete w.dataset.dirty;
       w.innerHTML = ledgerHTML(opts, place, st);
       mount();
+      if (opts.afterDraw) opts.afterDraw(w, st.ui);   // 在庫のアプリ：設定の通知の欄・⚙ のようす（12/5）
     };
-    opts.redraw = () => { if (st.z) draw(); };   // 品物一覧を読んだら、かきなおす（在庫のアプリの種類のタブ。12/5）
+    opts.redraw = () => { if (st.z) draw(); };
+    // 在庫のアプリの ⚙ 設定を開く・閉じる（on を書かなければ、かわりばんこ。書いている途中の画面はやめる。12/5）
+    opts.toggleSet = on => {
+      Object.assign(st.ui, { set: on == null ? !st.ui.set : !!on, mode: "", line: null, manual: false, pre: null, done: "", job: null, who: "", log: "" });
+      st.picker = null; delete w.dataset.dirty;
+      if (st.z) draw(true);
+      if (typeof scrollTo === "function") scrollTo(0, 0);
+      return st.ui.set;
+    };   // 品物一覧を読んだら、かきなおす（在庫のアプリの種類のタブ。12/5）
     off = onValue(ref(db, zkPath(place)), s => { const first = !st.z; st.z = s.val() || {}; draw(first); }, ex => { w.innerHTML = `<p class="err">在庫を読めませんでした（${esc(ex.message || ex)}）</p>`; });
     get(ref(db, "zairyo/master/staff")).then(s => {   // だれの分？（注文する人の一覧。かくした人は出さない）
       const v = s.val() || {};
@@ -445,7 +456,7 @@ function amariHTML(pre, unit) {
 
 function itemHTML(opts, place, st, iid, x, keeper, o = {}) {   // o.label＝まとめた行の中の短い名前・o.noLoc＝棚はまとめた行に出した（在庫のアプリ。12/5）
   const ui = st.ui, open = ui.iid === iid, orders = opts.getOrders ? opts.getOrders() : [], u = esc(x.unit);
-  const price = nextPrice(x), ord = APP ? Number(((st.z || {}).onOrder || {})[iid]) || 0 : onOrder(orders, place, iid), low = isLow(x), am = amariQty(x), loc = locOf(x);
+  const price = nextPrice(x), ord = APP ? Number(((st.z || {}).onOrder || {})[iid]) || 0 : onOrder(orders, place, iid), low = lowOf(st.z, iid, x), am = amariQty(x), loc = locOf(x);
   const tags = [
     ui.view !== "loc" && loc && !o.noLoc ? `<span class="zk-t">棚：${esc(loc)}</span>` : "",
     am ? `<span class="zk-t am">余り ${esc(fmtQty(am))}${u}${APP ? "" : "（0円）"}</span>` : "",
@@ -506,7 +517,7 @@ function listHTML(opts, place, st) {
   const model = appModelOf(opts, st);
   if (model) return appListHTML(st, model, li);   // 在庫のアプリ：種類のタブ・まとめた行（12/5）
   if (ui.view === "loc") return byLocHTML(items, li);
-  return `<ul class="azl zkl">${items.slice().sort(([, a], [, b]) => (isLow(b) ? 1 : 0) - (isLow(a) ? 1 : 0)).map(i => li(i)).join("")}</ul>`;
+  return `<ul class="azl zkl">${items.slice().sort(([ia, a], [ib, b]) => (lowOf(z, ib, b) ? 1 : 0) - (lowOf(z, ia, a) ? 1 : 0)).map(i => li(i)).join("")}</ul>`;
 }
 /** 棚ごと（棚の名前の順。棚が決まっていない品物はさいご） */
 function byLocHTML(items, li) {
@@ -583,7 +594,7 @@ const childCmp = catalog => ([, a], [, b]) => {
   return natSort(a.spec, b.spec);
 };
 /** タブ → まとめた行 → 品物 [{ id, name, low, groups: [{ gid, title, items: [[番号, 品物]…], low }] }] */
-function appModel(catalog, all) {
+function appModel(catalog, all, z) {
   const tabs = new Map();
   for (const [iid, x] of all) {
     const g = groupOf(catalog, iid, x);
@@ -597,7 +608,7 @@ function appModel(catalog, all) {
     const groups = [...tabs.get(id).values()].sort((a, b) => ordCmp(a.ord, b.ord) || natSort(a.title, b.title));
     for (const g of groups) {
       g.items.sort(childCmp(catalog));
-      g.low = g.items.filter(([, x]) => isLow(x)).length;
+      g.low = g.items.filter(([iid, x]) => lowOf(z, iid, x)).length;
     }
     return { id, name: (catalog.cats.find(c => c.id === id) || {}).name || "その他", groups, low: groups.reduce((t, g) => t + g.low, 0) };
   });
@@ -605,7 +616,7 @@ function appModel(catalog, all) {
 /** 在庫のアプリで、品物一覧を読んであれば、タブ・まとめた行（ほかは null＝今までの一覧）。開いている品物があれば、そのタブ・まとめた行を開く */
 function appModelOf(opts, st) {
   if (!APP || !opts.catalog || !opts.catalog.cats || !opts.catalog.cats.length) return null;
-  const model = appModel(opts.catalog, zkItems(st.z)), ui = st.ui;
+  const model = appModel(opts.catalog, zkItems(st.z), st.z), ui = st.ui;
   if (ui.iid) for (const t of model) { const g = t.groups.find(g2 => g2.items.some(([i]) => i === ui.iid)); if (g) { ui.tab = t.id; if (g.items.length > 1) ui.grp = g.gid; break; } }
   if (!model.some(t => t.id === ui.tab)) ui.tab = model.length ? model[0].id : "";
   return model;
@@ -638,13 +649,15 @@ function appListHTML(st, model, li) {
   return `<ul class="azl zkl">${tab.groups.map(grp).join("")}</ul>`;
 }
 
-/** 在庫の係・この端末の設定 */
-function meHTML(z, uid, keeper, ui) {
+/** 在庫の係・この端末の設定（事務所の台帳：下の「在庫の係・この端末の設定」） */
+const meHTML = (z, uid, keeper, ui) => `<details class="block zk-me"${ui.meOpen ? " open" : ""}><summary>在庫の係・この端末の設定</summary>${meBody(z, uid, keeper)}</details>`;
+/** 在庫の係の端末の一覧・合言葉を変える・係からはずす（在庫のアプリでは ⚙ 設定の中。12/5） */
+function meBody(z, uid, keeper) {
   const ws = watchersOf(z);
-  return `<details class="block zk-me"${ui.meOpen ? " open" : ""}><summary>在庫の係・この端末の設定</summary>
+  return `
     <p class="mt6"><b>在庫の係の端末：</b>${ws.length ? "" : "まだありません"}</p>
     ${ws.length ? `<ul class="zk-ws">${ws.map(([u, w]) => `<li><span>${esc(w.name)}${w.kiki ? `（${esc(w.kiki)}）` : ""}${u === uid ? " <b>← この端末</b>" : ""}</span>${keeper && u !== uid ? `<button type="button" class="linkbtn muted" data-zk="kick" data-uid="${esc(u)}">はずす</button>` : ""}</li>`).join("")}</ul>` : ""}
-    ${keeper ? `<p class="hint">${APP ? "この端末は在庫の係です。品物を足す・出す・数を直すができます。在庫の通知（少なくなった・在庫から出した）は、上の「通知」をオンにすると届きます。" : "この端末は在庫の係です。品物を足す・出す・数を直す・棚卸しができます。在庫の通知（少なくなった・在庫から出した）も届きます。"}</p>
+    ${keeper ? `<p class="hint">${APP ? "この端末は在庫の係です。品物を足す・出す・数を直すができます。在庫の通知（少なくなった・在庫から出した）は、上の「在庫の通知」をオンにすると届きます。" : "この端末は在庫の係です。品物を足す・出す・数を直す・棚卸しができます。在庫の通知（少なくなった・在庫から出した）も届きます。"}</p>
       ${APP ? "" : `<label class="zk-noirai"><input type="checkbox" data-zk="noirai"${z.watch[uid].noIrai ? " checked" : ""}> この端末には依頼の通知を送らない（在庫の通知だけ届く）</label>`}
       <details class="zk-chg"><summary>在庫の合言葉を変える</summary>
         <div class="field"><span class="lab">今の合言葉</span><input id="zkOld" class="inp" type="password" autocomplete="off"></div>
@@ -659,15 +672,21 @@ function meHTML(z, uid, keeper, ui) {
       <p class="err" data-zkerr2 role="alert"></p>
       <div class="row"><button type="button" class="btn" data-zk="join">この端末を在庫の係にする</button></div>`}
     ${APP ? "" : `<label class="zk-noirai"><input type="checkbox" data-zk="autoopen"${zkAutoOpen() ? " checked" : ""}> この端末では、アプリを開いたらすぐ工場の在庫を出す</label>`}
-  </details>`;
+  `;
 }
+/** 在庫のアプリの ⚙ 設定（12/5 野村さん）：在庫の通知（中は zaiko-app.js が #zkPush に書く）と、この端末のこと */
+const setHTML = (z, uid, keeper) => `<div class="zk-set">
+    <section class="block"><h3>在庫の通知</h3><div class="sup-push" id="zkPush"></div></section>
+    <section class="block zk-me"><h3>この端末・在庫の係</h3>${meBody(z, uid, keeper)}</section>
+    <button type="button" class="btn zk-big" data-zk="setclose">在庫の一覧にもどる</button></div>`;
 
 function ledgerHTML(opts, place, st) {
   const z = st.z || {}, ui = st.ui, ch = stockChuban(z);
   const uid = myUid(), keeper = isWatcher(z, uid), ws = watchersOf(z);
+  if (APP && ui.set) return `<div class="panel-head"><div><span class="eyebrow">よつば資材便 在庫</span><h2 id="panelTitle" class="mt6">設定</h2></div></div>${setHTML(z, uid, keeper)}`;   // ⚙ 設定（12/5）
   const items = zkItems(z);
   const logs = Object.entries(z.log || {}).filter(([, x]) => x).sort(([, a], [, b]) => (b.at || 0) - (a.at || 0)).slice(0, 80);
-  const lows = items.filter(([, x]) => isLow(x)), due = !APP && tanaDue(z);
+  const lows = items.filter(([iid, x]) => lowOf(z, iid, x)), due = !APP && tanaDue(z);
   const value = items.reduce((t, [, x]) => t + lotsOf(x).reduce((u, [, l]) => u + (l.price != null ? Number(l.price) * Number(l.qty) : 0), 0), 0);
   const byLoc = items.slice().sort(([, a], [, b]) => locSort(locOf(a) || "￿", locOf(b) || "￿") || a.spec.localeCompare(b.spec, "ja"));
   const model = ["tana", "order", "item"].includes(ui.mode) ? null : appModelOf(opts, st);   // 在庫のアプリ：種類のタブ（12/5）
@@ -693,7 +712,7 @@ function ledgerHTML(opts, place, st) {
       <div class="stack">${body}${APP ? "" : `<p class="zk-value hint">いまの在庫の金額（単価が分かっている分）：${yen(value)}円</p>`}</div>
       <div class="stack">
         <details class="block zk-logbox"${logOpen ? " open" : ""}><summary>出し入れの記録</summary>${logs.length ? `<ul class="alog">${logs.map(([gid, x]) => logLi(x, gid, ui.mode === "backask" && ui.log === gid, keeper)).join("")}</ul>` : '<p class="hint">まだありません。</p>'}</details>
-        ${meHTML(z, uid, keeper, ui)}
+        ${APP ? "" : meHTML(z, uid, keeper, ui)}
       </div>
     </div>`;
 }
@@ -799,6 +818,8 @@ async function onClick(e, w, opts, place, st, draw) {
   if (a === "tab") { reset(); Object.assign(ui, { tab: t.dataset.tab, grp: "", iid: "", q: "" }); lsSet(TAB_KEY, ui.tab); draw(true); return; }   // 種類のタブ（在庫のアプリ。12/5）
   if (a === "grp") { const g = t.dataset.g, close = ui.grp === g; reset(); ui.iid = ""; ui.grp = close ? "" : g; draw(true); return; }   // まとめた行を開く・閉じる
   if (a === "view") { ui.view = t.dataset.v === "loc" ? "loc" : "name"; lsSet(VIEW_KEY, ui.view === "loc" ? "loc" : ""); draw(true); return; }
+  if (a === "seeme" && APP) { opts.toggleSet(true); return; }   // 在庫のアプリは ⚙ 設定を開く（12/5）
+  if (a === "setclose") { opts.toggleSet(false); return; }
   if (a === "seeme") { ui.meOpen = true; draw(true); const m = w.querySelector(".zk-me"); if (m) m.scrollIntoView({ block: "start" }); return; }
   if (a === "autoopen") { lsSet(OPEN_KEY, t.checked ? "1" : ""); toast(t.checked ? "この端末では、アプリを開いたらすぐ工場の在庫を出します" : "アプリを開いたときは、ふつうの画面にします"); return; }
   /* 画面の中だけ（ボタンをえらぶ） */

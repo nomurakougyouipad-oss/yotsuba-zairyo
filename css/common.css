@@ -1061,3 +1061,10 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-sub .zk-row{min-height:52px}
 .zk-all{margin:0}
 .zk-sub>li:not(.open)>.zk-row{border-bottom:0}
+/* 在庫のアプリの ⚙ 設定（12/5 野村さん）：右上（☀／☾ の横）・通知がオンでないときは小さいオレンジの点 */
+.zk-gear{position:relative;flex:none;width:46px;height:46px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);display:grid;place-items:center;padding:0}
+.zk-gear[aria-pressed="true"]{background:var(--surface2);color:var(--amber);border-color:var(--amber)}
+.zk-gdot{position:absolute;top:4px;right:4px;width:11px;height:11px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--surface)}
+.zk-set{display:flex;flex-direction:column;gap:12px}
+.zk-set .block{background:var(--surface)}
+.zk-set .zk-me>p{margin:0}
