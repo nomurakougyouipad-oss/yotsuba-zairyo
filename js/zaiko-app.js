@@ -166,8 +166,8 @@ function showHome(me) {
     } catch (ex) { toast(errorText(ex)); }
     drawPush();
   });
-  // 品物一覧（品物を足すの「種類」）
+  // 品物一覧（品物を足すの「種類」・一覧の種類のタブとまとめた行）
   const opts = { place: ZK_PLACE, me, catalog: null, places: { [ZK_PLACE]: { name: PLACE_NAME[ZK_PLACE] } }, root: $("#zkRoot") };
-  onValue(ref(db, "zairyo/master/catalog"), s => { opts.catalog = normCatalog(s.val()); }, () => { });
+  onValue(ref(db, "zairyo/master/catalog"), s => { opts.catalog = normCatalog(s.val()); if (opts.redraw) opts.redraw(); }, () => { });   // 読んだら種類のタブを出す（12/5）
   openZaiko(opts);
 }
