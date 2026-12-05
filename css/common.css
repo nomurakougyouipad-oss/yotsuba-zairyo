@@ -1008,3 +1008,40 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-noirai input{width:20px;height:20px}
 .zk-pre{margin:0;color:var(--blue);font-weight:800}
 .tag.zk-near{border-style:dashed;white-space:normal;text-align:left}
+/* 工場の在庫：スマホで使いやすく・在庫の係だけがさわれる・棚・工事の余り（12/5 野村さん） */
+.zk-view{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;border:1px dashed var(--line);border-radius:10px;padding:8px 12px;margin:0 0 10px;font-size:14px;font-weight:700;color:var(--muted)}
+.zk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.zk-search{flex:1 1 220px;width:auto}
+.zk-seg button{min-height:44px}
+.btn.zk-big{width:100%;min-height:54px;font-size:17px}
+.zkl li{padding:0;gap:0;overflow:hidden}
+.zk-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;min-height:58px;padding:10px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.zk-row .zk-tags{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px}
+.zkl li.open .zk-row{border-bottom:1px solid var(--line)}
+.zk-t{font-size:12px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+.zk-t.am{color:var(--blue);border-color:currentColor}
+.zk-t.low{color:var(--amber);border-color:var(--amber)}
+.zk-body{display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px}
+.zk-acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.zk-acts .btn{min-height:52px;font-size:16px;padding-inline:6px}
+.zk-edit h4{margin:0;font-size:16px;font-weight:800}
+.zk-qrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:700}
+.zk-q.zk-qbig{width:6.5em;min-height:52px;font-size:22px}
+.zk-chk{display:flex;align-items:center;gap:10px;min-height:48px;font-weight:700;border:1px solid var(--line);border-radius:10px;padding:6px 12px;background:var(--bg)}
+.zk-chk input{width:22px;height:22px;flex:none}
+.zk-ch{text-transform:uppercase;max-width:12em}
+.zk-opt{color:var(--muted);font-size:12px;margin-left:6px}
+.zk-loc{display:flex;align-items:center;gap:8px;margin:12px 0 6px;font-size:15px;font-weight:800}
+.zk-loc:first-child{margin-top:0}
+.zk-loc .n{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.zk-done{margin:0;border:1px solid var(--blue);color:var(--blue);border-radius:10px;padding:8px 12px;font-weight:800}
+.zk-picked{margin:0;font-size:16px}
+.zk-foot{margin-top:4px}
+.zk-more summary,.zk-logbox summary,.zk-me summary,.zk-chg summary{cursor:pointer;font-weight:800;min-height:40px;display:flex;align-items:center}
+.zk-more p{margin:6px 0 0}
+.zk-ws{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;font-size:14px}
+.zk-ws li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;min-height:36px;border-top:1px solid var(--line)}
+.zk-ws li:first-child{border-top:0}
+.zk-me .field{margin:6px 0}
+.zk-tlloc{display:block;font-size:12px;color:var(--muted);font-weight:700}
+@media (max-width:440px){.zk-row .az-num{font-size:24px}.zk-acts .btn{font-size:15px}}

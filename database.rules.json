@@ -147,22 +147,33 @@
       },
       "zaiko": {
         ".read": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
-        ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
         "$place": {
           ".validate": "$place.length <= 20",
-          "kotei": { ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{2}[0-9]{3}$/)" },
-          "tanaAt": { ".validate": "newData.isNumber()" },
+          "kotei": {
+            ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{2}[0-9]{3}$/)"
+          },
+          "tanaAt": {
+            ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",
+            ".validate": "newData.isNumber()"
+          },
           "watch": {
             "$uid": {
+              ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && auth.uid == $uid && data.exists() && !newData.exists()",
               ".validate": "$uid.length <= 128 && newData.hasChildren(['name'])",
               "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60" },
               "at": { ".validate": "newData.isNumber()" },
-              "noIrai": { ".validate": "newData.isBoolean()" },
+              "kiki": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "noIrai": {
+                ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && auth.uid == $uid && data.parent().exists()",
+                ".validate": "newData.isBoolean()"
+              },
               "$other": { ".validate": false }
             }
           },
           "items": {
             "$iid": {
+              ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (data.exists() && newData.exists() && newData.child('spec').val() == data.child('spec').val() && newData.child('unit').val() == data.child('unit').val() && newData.child('key').val() == data.child('key').val() && newData.child('min').val() == data.child('min').val() && newData.child('loc').val() == data.child('loc').val()))",
               ".validate": "$iid.length <= 40 && newData.hasChildren(['spec', 'unit', 'qty'])",
               "spec": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300" },
               "key": { ".validate": "newData.isString() && newData.val().length <= 40" },
@@ -170,6 +181,7 @@
               "unit": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10" },
               "qty": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
               "min": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
+              "loc": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30" },
               "at": { ".validate": "newData.isNumber()" },
               "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
               "lots": {
@@ -179,6 +191,7 @@
                   "qty0": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
                   "price": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000000" },
                   "chuban": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "amari": { ".validate": "newData.isString() && newData.val().length <= 10" },
                   "date": { ".validate": "newData.isString() && newData.val().length <= 10" },
                   "orderId": { ".validate": "newData.isString() && newData.val().length <= 40" },
                   "line": { ".validate": "newData.isString() && newData.val().length <= 40" },
@@ -194,6 +207,7 @@
           },
           "log": {
             "$lid": {
+              ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (!data.exists() && newData.child('kind').isString() && newData.child('kind').val().matches(/^(in|out|back)$/)) || (data.exists() && newData.exists() && newData.child('kind').val() == data.child('kind').val()))",
               ".validate": "$lid.length <= 40 && newData.hasChildren(['at', 'by', 'kind'])",
               "at": { ".validate": "newData.isNumber()" },
               "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
@@ -214,11 +228,14 @@
               "back": { ".validate": "newData.isString() && newData.val().length <= 40" },
               "who": { ".validate": "newData.isString() && newData.val().length <= 40" },
               "byUid": { ".validate": "newData.isString() && newData.val().length <= 128" },
+              "amari": { ".validate": "newData.isBoolean()" },
+              "loc": { ".validate": "newData.isString() && newData.val().length <= 30" },
               "alloc": {
                 "$lot": {
                   "q": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
                   "price": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000000" },
                   "chuban": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "amari": { ".validate": "newData.isBoolean()" },
                   "$other": { ".validate": false }
                 }
               },

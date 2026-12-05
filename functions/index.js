@@ -193,3 +193,58 @@ export const zairyoChangeCode = onCall({ invoker: "public" }, async request => {
   await db().ref(`config/codes/${kind}`).set({ ...hashCode(data.code), setAt: Date.now(), setBy: me.name });
   return { kind };
 });
+
+/* ---------- 工場の在庫の係（12/5 野村さん：在庫をさわれるのは野村さんの端末だけ） ----------
+   在庫の合言葉（野村さんだけが知っている）を入れた事務所の端末だけが「在庫の係」になる。
+   係の一覧 /zairyo/zaiko/{場所}/watch はサーバーだけが足す（ルールで、端末からは足せない。自分をはずすのと noIrai だけは端末から）。
+   在庫の合言葉は /config/codes/zaiko（はじめは持ち主がターミナルで決める：node tools/set-code.mjs の 3。アプリの ⚙ 設定からは決められない）
+   data = { action: "join" | "remove" | "change", place, code?, newCode?, uid? }
+   - join：合言葉が合えば、この端末を係にする（まちがいは登録の合言葉と同じく数えて止める）
+   - remove：係の端末が、係の端末をはずす（なくしたスマホなど。自分でもよい）
+   - change：係の端末が、今の合言葉を入れて、新しい合言葉にする（もう係の端末は、そのまま） */
+const PLACE_RE = /^p[0-9]{1,3}$/;
+export const zairyoZaikoKeeper = onCall({ invoker: "public" }, async request => {
+  const me = await requireOffice(request);
+  const data = request.data || {};
+  const place = String(data.place || "");
+  if (!PLACE_RE.test(place)) throw new HttpsError("invalid-argument", "場所がわかりません");
+  const watchRef = db().ref(`zairyo/zaiko/${place}/watch`);
+  const isKeeper = async () => (await watchRef.child(me.uid).get()).exists();
+  const saved = async () => {
+    const s = (await db().ref("config/codes/zaiko").get()).val();
+    if (!s) throw new HttpsError("failed-precondition", "在庫の合言葉が、まだ決まっていません（野村さんが決めます）");
+    return s;
+  };
+
+  if (data.action === "join") {
+    await checkLock(me.uid);
+    if (!verifyCode(data.code, await saved())) {
+      await countFail(me.uid);
+      throw new HttpsError("permission-denied", "合言葉がちがいます");
+    }
+    const d = (await db().ref(`zairyo/devices/${me.uid}`).get()).val() || {};
+    const kiki = String(d.kiki || "").slice(0, KIKI_MAX);
+    await watchRef.child(me.uid).set({ name: (me.name || "事務所").slice(0, 60), at: ServerValue.TIMESTAMP, noIrai: true, ...(kiki ? { kiki } : {}) });
+    await db().ref(`config/tries/uid/${me.uid}`).remove();
+    return { keeper: true };
+  }
+  if (data.action === "remove") {
+    if (!(await isKeeper())) throw new HttpsError("permission-denied", "在庫の係の端末だけができます");
+    const uid = String(data.uid || "");
+    if (!uid || uid.length > 128 || /[.#$\[\]\/]/.test(uid)) throw new HttpsError("invalid-argument", "はずす端末がわかりません");
+    await watchRef.child(uid).remove();
+    return { removed: uid };
+  }
+  if (data.action === "change") {
+    if (!(await isKeeper())) throw new HttpsError("permission-denied", "在庫の係の端末だけができます");
+    await checkLock(me.uid);
+    if (!verifyCode(data.code, await saved())) {
+      await countFail(me.uid);
+      throw new HttpsError("permission-denied", "今の合言葉がちがいます");
+    }
+    if ([...normalizeCode(data.newCode)].length < MIN_LEN) throw new HttpsError("invalid-argument", `合言葉は${MIN_LEN}文字以上にしてください`);
+    await db().ref("config/codes/zaiko").set({ ...hashCode(data.newCode), setAt: Date.now(), setBy: me.name });
+    return { changed: true };
+  }
+  throw new HttpsError("invalid-argument", "たのむことが、わかりません");
+});

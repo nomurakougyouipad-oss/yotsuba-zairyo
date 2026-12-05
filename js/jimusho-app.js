@@ -25,7 +25,7 @@ import { slipFormHTML, wireSlipForm, readSlipForm } from "./kingaku.js";
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
-import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText } from "./zaiko.js";
+import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput } from "./basho.js";
@@ -2200,7 +2200,8 @@ export function startOfficeApp(main, me) {
     refreshPanel();
     zkRun();
   }, ex => { st.orders = []; toast("注文を読めませんでした（" + errorText(ex) + "）"); });
-  let zkHash = location.hash === "#zaiko";   // 在庫の通知から開いたとき（12/4）：在庫を読んだら台帳を開く
+  // 在庫の通知から開いたとき（12/4）・「この端末では、アプリを開いたらすぐ工場の在庫を出す」の端末（12/5 野村さんのスマホ）：在庫を読んだら台帳を開く
+  let zkHash = location.hash === "#zaiko" || zkAutoOpen();
   onValue(ref(db, "zairyo/zaiko"), s => {
     st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun();
     if (zkHash) { zkHash = false; history.replaceState(null, "", location.pathname + location.search); setTimeout(() => navGo(() => openZk()), 300); }

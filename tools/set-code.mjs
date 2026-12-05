@@ -2,7 +2,7 @@
 //   node tools/set-code.mjs
 // - 打った合言葉は画面に出しません。元にもどせない形にしてから、Firebase（yotsuba-daicho）の /config/codes にしまいます
 // - Firebase の道具（firebase）に、オーナーのアカウントでログインしている必要があります
-// - 合言葉を変えても、もう登録ずみのスマホ・パソコンはそのまま使えます
+// - 合言葉を変えても、もう登録ずみのスマホ・パソコンはそのまま使えます（在庫の合言葉も、もう在庫の係の端末はそのまま）
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ const PROJECT = "yotsuba-daicho";
 const KINDS = {
   "1": { kind: "genba", label: "会社の合言葉（現場のスマホ用）" },
   "2": { kind: "office", label: "事務所の合言葉（事務所のパソコン用）" },
+  "3": { kind: "zaiko", label: "在庫の合言葉（工場の在庫の係になる端末用。12/5）" },
 };
 
 /** ふつうに聞く（打った字が見える） */
@@ -53,8 +54,8 @@ function askHidden(question) {
 }
 
 console.log("よつば資材便（材料注文）：合言葉を決める・変える\n");
-const pick = KINDS[await ask("どちらの合言葉ですか？  1＝会社の合言葉（現場）  2＝事務所の合言葉 ：")];
-if (!pick) { console.log("1 か 2 を入れてください。やめました"); process.exit(1); }
+const pick = KINDS[await ask("どの合言葉ですか？  1＝会社の合言葉（現場）  2＝事務所の合言葉  3＝在庫の合言葉 ：")];
+if (!pick) { console.log("1・2・3 のどれかを入れてください。やめました"); process.exit(1); }
 
 const first = await askHidden(`${pick.label}を入れてください（${MIN_LEN}文字以上。8文字以上がおすすめ）：`);
 if ([...normalizeCode(first)].length < MIN_LEN) { console.log(`${MIN_LEN}文字より短いので、やめました`); process.exit(1); }

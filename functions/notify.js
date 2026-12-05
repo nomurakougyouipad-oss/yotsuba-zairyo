@@ -23,6 +23,9 @@
 //   送った印は /zairyo/notify/zaikoLow/{場所}_{品物} = 時刻（サーバーだけが書く）。zairyoNotifyZaikoLow）を送る。
 //   係のパソコンで「依頼の通知を送らない」（watch の noIrai）なら、新しい依頼・まだ注文していない依頼・【受けました】は送らない。
 //   在庫の通知は、パソコンの電源が切れていても3日のあいだは、つけたときに届く（TTL）。押すと在庫の台帳（#zaiko）
+// - 12/5（野村さん）：在庫の係は「在庫の合言葉」を入れた端末だけ（index.js zairyoZaikoKeeper）。
+//   【在庫から出しました】は、出した端末と同じ名前の端末にも送らない（野村さんのスマホで出したら、野村さんのパソコンには送らない。zaikoOutTargets）。
+//   工事の余りから出した分は、文に「余りから ○本（0円）」
 import { onValueCreated, onValueWritten } from "firebase-functions/v2/database";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
@@ -262,9 +265,11 @@ const fmt = v => { const x = Number(v); return Number.isFinite(x) ? String(x) : 
 export function zaikoOutMessage(place, id, g) {
   const q = Number(g.from) - Number(g.to), u = show(g.unit), by = show(g.by) || "事務所";
   const who = show(g.who);
+  // 工事の余り（12/5）から出した分は「余りから ○本（0円）」
+  const am = Object.values(g.alloc || {}).filter(a => a && a.amari).reduce((t, a) => t + (Number(a.q) || 0), 0);
   return {
     title: `【在庫から出しました】${show(g.chuban)} ${show(g.kenmei)}`.slice(0, 60),
-    body: [`${show(g.spec)} ${fmt(q)}${u}（${who ? `${who}さんの依頼・` : ""}${by}が出しました）`.slice(0, 100), `${ZAIKO_PLACE[place] || "工場"}の残り ${fmt(g.to)}${u}`].join("\n"),
+    body: [`${show(g.spec)} ${fmt(q)}${u}（${who ? `${who}さんの分・` : ""}${by}が出しました）`.slice(0, 100), `${am ? `余りから ${fmt(am)}${u}（0円）・` : ""}${ZAIKO_PLACE[place] || "工場"}の残り ${fmt(g.to)}${u}`].join("\n"),
     tag: `zaikoout_${id}`, url: URL_OFFICE + "#zaiko", view: "zaiko",
   };
 }
@@ -284,11 +289,19 @@ export function zaikoLowMessage(place, iid, x) {
     tag: `zaikolow_${iid}`, url: URL_OFFICE + "#zaiko", view: "zaiko",
   };
 }
-/** だれかが在庫から出したら、在庫の係のパソコンへ（係のパソコン自身が出したときは送らない） */
+/** 出した端末と同じ名前の端末には送らない（12/5 野村さん：自分のスマホで出したときは、自分のパソコンへの通知はいらない）。
+ *  名前は ⚙ 設定の「登録した端末」の名前（野村さんのパソコンもスマホも「野村」） */
+export function zaikoOutTargets(targets, byUid, devices) {
+  if (!byUid) return targets;
+  const nm = String(((devices || {})[byUid] || {}).name || "").trim();
+  return targets.filter(x => x.uid !== byUid && !(nm && String(((devices || {})[x.uid] || {}).name || "").trim() === nm));
+}
+/** だれかが在庫から出したら、在庫の係の端末へ（出した端末自身と、同じ名前の端末には送らない） */
 export const zairyoNotifyZaikoOut = onValueCreated({ ...OPTS, ref: "/zairyo/zaiko/{place}/log/{id}" }, async event => {
   const g = event.data.val() || {};
   if (g.kind !== "out" || typeof g.at !== "number" || Date.now() - g.at > FRESH_MS) return;
-  const targets = (await officeTokens("zaiko")).filter(x => !g.byUid || x.uid !== g.byUid);
+  const devices = g.byUid ? (await db().ref("zairyo/devices").get()).val() || {} : {};
+  const targets = zaikoOutTargets(await officeTokens("zaiko"), g.byUid, devices);
   await sendTo(targets, zaikoOutMessage(event.params.place, event.params.id, g), undefined, ZAIKO_TTL);
 });
 /** 在庫の品物が変わったら：残りが知らせる数より少なくなったら、在庫の係のパソコンへ1回だけ */
