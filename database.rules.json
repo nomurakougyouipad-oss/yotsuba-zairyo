@@ -610,6 +610,12 @@
           "$other": { ".validate": false }
         }
       },
+      "export": {
+        "ogawa": {
+          ".read": "auth != null && ((auth.token.zr_role == 'ogawa' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'ogawa') || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'))",
+          ".write": false
+        }
+      },
       "orders": {
         ".read": "(auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && query.orderByChild == 'chumonsha' && query.equalTo == auth.token.zr_name) || (auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup && query.orderByChild == 'supplier' && query.equalTo == auth.token.zr_sup))) || (auth != null && auth.token.dc_role == 'office' && root.child('daicho/devices/' + auth.uid + '/role').val() == 'office')",
         ".indexOn": ["chumonsha", "reqId", "chuban", "orderedAt", "supplier", "status"],

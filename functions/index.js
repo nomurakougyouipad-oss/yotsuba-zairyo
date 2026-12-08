@@ -22,12 +22,15 @@ export { zairyoNotifyRequest, zairyoNotifyTest, zairyoNotifyOrder, zairyoRemindR
 export { zairyoAzukariUse } from "./azukari.js";
 // 在庫のアプリ（12/5 案A）：在庫用の注文が変わったら「注文中 ○組」を在庫の中に書く（zairyoZaikoOnOrder）は zaiko.js
 export { zairyoZaikoOnOrder } from "./zaiko.js";
+// 小川P請求（別の Firebase）に、小川ポンプの工事の材料費の合計だけを見せる写し（12/8 野村さん 案B）
+export { zairyoOgawaExport, zairyoOgawaExportAll } from "./ogawa.js";
 
 setGlobalOptions({ region: "asia-southeast1", maxInstances: 3, memory: "256MiB", timeoutSeconds: 30 });
 initializeApp();
 
-const KINDS = { genba: "genba", office: "office", zaiko: "zaiko" };   // zaiko＝在庫のアプリの端末（12/5 野村さん 案A。合言葉は在庫の合言葉）
-const CODE_KINDS = { genba: "genba", office: "office" };            // ⚙ 設定から変えられる合言葉（在庫の合言葉は、在庫の係が zairyoZaikoKeeper の change で変える）
+const KINDS = { genba: "genba", office: "office", zaiko: "zaiko", ogawa: "ogawa" };   // zaiko＝在庫のアプリの端末（12/5 野村さん 案A。合言葉は在庫の合言葉）・ogawa＝小川P請求の端末（12/8。材料費の合計を読むだけ。合言葉は tools/set-code.mjs の 4）
+const CODE_KINDS = { genba: "genba", office: "office" };            // ⚙ 設定から変えられる合言葉（在庫の合言葉は、在庫の係が zairyoZaikoKeeper の change で変える。小川P請求の合言葉はターミナルで）
+const ROLE_NAME = { genba: "現場のスマホ", office: "事務所のパソコン", zaiko: "在庫のアプリ（資材便 在庫）", sup: "材料屋のアプリ", ogawa: "小川P請求" };
 const ZAIKO_HOME = "p2";   // 在庫のアプリの端末は、登録したら伊予工場の在庫の係になる（いまは伊予工場だけ）
 const ZAIKO_PLACES = ["p1", "p2", "p3"];   // 端末を消すときに、係の一覧からもはずす場所
 const NAME_MAX = 20;
@@ -76,7 +79,23 @@ async function staffNames() {
   return Object.keys(v).filter(k => !(v[k] && v[k].hidden)).sort((a, b) => a.localeCompare(b, "ja"));
 }
 
-/** 端末を登録する。data = { kind: "genba" | "office" | "zaiko", code, name? }
+/** 小川P請求の端末（ogawa）と、資材便の端末（現場・事務所・在庫・材料屋）は、登録で入れかえない（12/8 野村さん）
+ *  - 同じ端末で小川P請求の「資材便とつなぐ」をしても、事務所のパソコンなどの印が ogawa に上書きされないように
+ *  - 反対に、小川P請求の端末を資材便の画面で登録しなおして、小川P請求の印が消えないように
+ *  入れかえたいときは、事務所の ⚙ 設定の「登録した端末」で消してから登録する。
+ *  資材便の中の入れかえ（現場 → 事務所 など）は今までどおり（その画面に注意の字が出て、行き先の合言葉がいる）。
+ *  見るのはデータベースの登録（/zairyo/devices/{uid}/role）。ルールもこちらを見るので、登録が消された端末の古い印は気にしない */
+async function checkSwitch(uid, kind) {
+  const cur = (await db().ref(`zairyo/devices/${uid}/role`).get()).val();
+  if (!cur || cur === kind || (kind !== "ogawa" && cur !== "ogawa")) return;
+  if (kind === "ogawa") {
+    throw new HttpsError("failed-precondition", `この端末は、もう資材便の${ROLE_NAME[cur] || "端末"}として登録されています。小川P請求の端末にすると、資材便のほうが使えなくなるので止めました。小川P請求は、べつのブラウザか、べつの端末でつないでください`);
+  }
+  throw new HttpsError("failed-precondition", "この端末は、小川P請求の端末（材料費の合計を読むだけ）として登録されています。資材便の端末にするときは、事務所のパソコンの ⚙ 設定の「登録した端末」で、この端末を消してから登録してください");
+}
+
+/** 端末を登録する。data = { kind: "genba" | "office" | "zaiko" | "ogawa", code, name? }
+ *  小川P請求（ogawa・12/8）：合言葉は /config/codes/ogawa。読めるのは /zairyo/export/ogawa だけ（ルール）。資材便のほかの役割の端末とは入れかえない（checkSwitch）
  *  在庫のアプリ（zaiko・12/5）：合言葉は在庫の合言葉（/config/codes/zaiko）。登録したら、そのまま伊予工場の在庫の係（watch）にする
  *  現場：name がないときは、合言葉が合っているかだけ見て、注文する人の一覧を返す（まだ登録しない）
  *  材料屋（2回目）：data = { kind: "sup", key（専用リンクの鍵）, code（その材料屋の合言葉）, name（だれの端末か）}
@@ -91,6 +110,7 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
   if (!kind) throw new HttpsError("invalid-argument", "登録の種類がちがいます");
 
   await checkLock(uid);
+  await checkSwitch(uid, kind);
   const saved = (await db().ref(`config/codes/${kind}`).get()).val();
   if (!saved) throw new HttpsError("failed-precondition", "合言葉がまだ決まっていません。事務所に知らせてください");
   if (!verifyCode(data.code, saved)) {
@@ -104,7 +124,7 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
     if (!name) return { needName: true, staff };
     if (!staff.includes(name)) throw new HttpsError("invalid-argument", "その名前は、注文する人の一覧にありません");
   } else if (!name) {
-    throw new HttpsError("invalid-argument", kind === "zaiko" ? "この端末の名前を入れてください" : "このパソコンの名前を入れてください");
+    throw new HttpsError("invalid-argument", kind === "office" ? "このパソコンの名前を入れてください" : "この端末の名前を入れてください");
   }
   if ([...name].length > NAME_MAX) throw new HttpsError("invalid-argument", `名前は${NAME_MAX}文字までにしてください`);
 
@@ -126,6 +146,7 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
 /** 材料屋の端末を登録する（専用リンクの鍵＋その材料屋の合言葉）。鍵がちがう・合言葉がちがうは、まちがいの回数に数える */
 async function registerSup(uid, data) {
   await checkLock(uid);
+  await checkSwitch(uid, "sup");
   const supId = await supIdByKey(data.key);
   if (!supId) {
     await countFail(uid);

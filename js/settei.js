@@ -259,11 +259,41 @@ function kListHTML() {
         <button class="btn">足す</button>
       </form>
     </div>
+    ${q ? "" : ogawaHTML()}
     ${hid.length ? `<details class="block hidbox" id="hidK"><summary>かくしているもの（${hid.length}）</summary>
       <ul class="klist">${hid.map(kRow).join("")}</ul>
       <p class="hint">かくすと、えらぶ一覧には出なくなります。今までの注番の名前は、そのまま出ます。</p></details>` : ""}
     ${q && !fk.length && !kk.length ? `<p class="empty">「${esc(kQ)}」にあてはまるものはありません。</p>` : ""}
     <p class="hint">この表は台帳ぜんたいで使います（あとで、ほかのアプリも同じ表を読みます）。頭文字を変えたいときは、消して足しなおします。</p>`;
+}
+
+/* 小川P請求の写し（12/8 野村さん 案B）：サーバーが注文から作る「小川ポンプの工事の材料費の合計」（/zairyo/export/ogawa。functions/ogawa.js）。
+   注文が変わると自動で作りなおす。はじめの1回と、会社の表で小川ポンプの会社を足した・名前を変えたときは、ここで全部作りなおす（zairyoOgawaExportAll） */
+let ogBusy = false, ogNote = null;
+const OG_EXTRA = ["HD"];   // functions/ogawa.js の EXTRA と同じ（HD＝東動力。小川P請求で小川ポンプとして扱う）
+const ogHeads = () => [...Object.entries(S.kaisha || {}).filter(([, v]) => v && String(v.name || "").startsWith("小川ポンプ")).map(([k]) => k).sort(), ...OG_EXTRA]
+  .filter((k, i, a) => a.indexOf(k) === i);
+function ogawaHTML() {
+  return `
+    <div class="block"><h3>小川P請求の写し（材料費の合計）</h3>
+      <p class="muted">小川P請求（小川ポンプ請求アプリ）に、小川ポンプの工事の材料費の合計だけを見せています（材料屋・品物・単価は見せません）。入る注番の頭：<b>${ogHeads().map(esc).join("・")}</b>（会社の名前が「小川ポンプ」で始まる会社と、HD 東動力）</p>
+      <button type="button" class="btn" data-ogawa${ogBusy ? " disabled" : ""}>${ogBusy ? "作りなおしています…" : "小川P請求の写しを作りなおす"}</button>
+      ${ogNote ? `<p class="${ogNote.ok ? "ok-note" : "err"}" role="status">${esc(ogNote.text)}</p>` : ""}
+      <p class="hint">注文が変わると、写しは自動で作りなおします。小川ポンプの会社を足した・名前を変えたときは、このボタンを押してください。</p>
+    </div>`;
+}
+async function ogawaRebuild() {
+  if (ogBusy) return;
+  ogBusy = true; ogNote = null; draw(true);
+  try {
+    const r = (await call("zairyoOgawaExportAll", { timeout: 300000 })()).data || {};
+    const d = new Date();
+    ogNote = { ok: true, text: `作りなおしました（${Number(r.count) || 0}件の注番・${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}）` };
+  } catch (err) {
+    ogNote = { ok: false, text: `作りなおせませんでした（${errorText(err)}）` };
+  } finally {
+    ogBusy = false; draw(true);
+  }
 }
 
 /** 日報に、次の年の注番が出ていたら知らせる */
@@ -734,6 +764,7 @@ function devHTML() {
         ${xs.length ? `<ul class="devs">${xs.map(([uid, d]) => devRow(uid, d, uid === meUid)).join("")}</ul>` : '<p class="muted">まだありません。</p>'}
         ${twice ? `<p class="hint">同じ名前が2つ以上あるときは、登録した日時で見分けてください。使わなくなった${role === "genba" ? "スマホ" : "端末"}は消します。${role === "genba" ? "iPhone では、Safari とホーム画面の「よつば資材便」が、別々の端末として登録されます。" : ""}</p>` : ""}
         ${role === "zaiko" ? '<p class="hint">在庫のアプリ（資材便 在庫）を、在庫の合言葉で登録した端末です。消すと、在庫の係からもはずれます。</p>' : ""}
+        ${role === "ogawa" ? '<p class="hint">小川P請求（小川ポンプ請求アプリ）で「資材便とつなぐ」をした端末です。読めるのは、小川ポンプの工事の材料費の合計だけです（注文・材料屋・単価は読めません）。消すと、その端末の小川P請求に材料費が出なくなります。</p>' : ""}
       </div>`;
   };
   return `
@@ -743,6 +774,7 @@ function devHTML() {
     ${group("office", "事務所のパソコン")}
     ${Object.values(S.dev).some(d => d && d.role === "zaiko") ? group("zaiko", "在庫のアプリの端末") : ""}
     ${Object.values(S.dev).some(d => d && d.role === "sup") ? group("sup", "材料屋の端末") : ""}
+    ${Object.values(S.dev).some(d => d && d.role === "ogawa") ? group("ogawa", "小川P請求の端末（材料費の合計を読むだけ）") : ""}
     ${codeHTML()}`;
 }
 
@@ -766,7 +798,7 @@ function devRow(uid, d, me) {
         <span class="muted">登録 ${d.registeredAt ? when(d.registeredAt) : "—"}</span>
         <span class="${old ? "hint warn" : "muted"}">最後に開いた ${d.seenAt ? lastOpen(d.seenAt) : "（まだ記録なし）"}${old ? `・${OLD_DAYS}日以上使っていません` : ""}</span></span>
       ${me ? '<span class="muted">ここからは消せません</span>'
-        : ask === k ? `<span class="kask">本当に消しますか？ この端末では、よつば資材便が使えなくなります。もう一度使うときは、合言葉で登録しなおします。
+        : ask === k ? `<span class="kask">本当に消しますか？ ${d.role === "ogawa" ? "この端末の小川P請求に、材料費が出なくなります。もう一度つなぐときは、小川P請求の合言葉で登録しなおします。" : "この端末では、よつば資材便が使えなくなります。もう一度使うときは、合言葉で登録しなおします。"}
           <span class="row"><button type="button" class="btn danger" data-devdelyes="${esc(uid)}">消す</button><button type="button" class="btn" data-askno>やめる</button></span></span>`
         : `<button type="button" class="btn danger" data-devdel="${esc(uid)}">消す</button>`}
     </li>`;
@@ -964,6 +996,7 @@ async function onClick(e) {
   const d = t.dataset;
 
   if ("backup" in d) return doBackup();
+  if ("ogawa" in d) return ogawaRebuild();
   if ("aiping" in d) return pingAi();
   if ("pushon" in d) return pushDo("on");
   if ("faxtest" in d) return faxTest();
