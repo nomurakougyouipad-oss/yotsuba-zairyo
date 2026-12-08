@@ -1021,6 +1021,10 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-t{font-size:12px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 6px}
 .zk-t.am{color:var(--blue);border-color:currentColor}
 .zk-t.low{color:var(--amber);border-color:var(--amber)}
+.zk-t.pipe{color:var(--fg);border-color:var(--grey)}   /* 配管用ボルト・ナットの何A用（在庫のアプリ。12/8） */
+.zk-sect{margin-top:18px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.zk-fb .pick button small{display:block;margin:1px 0 0;font-size:11px}
+.zk-fbspec{font-size:16px;color:var(--fg)}
 .zk-body{display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px}
 .zk-acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .zk-acts .btn{min-height:52px;font-size:16px;padding-inline:6px}

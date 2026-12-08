@@ -28,6 +28,7 @@ import { ref, push, update, onValue, serverTimestamp, runTransaction, get } from
 import { db, auth, call } from "./firebase.js";
 import { esc, toast, openSheet } from "./common.js";
 import { openItem, fmtQty, buildSpec } from "./tanomu.js";
+import { FB_CALC, fbRows, fbPresses, fbSizes, fbRow, fbMats, fbHexKey, fbBolt } from "./flange.js";
 import { jobPicker } from "./kouji.js";
 import { watchJobs } from "./nippo.js";
 
@@ -368,7 +369,7 @@ export function openZaiko(opts, ui = {}) {
     opts.redraw = () => { if (st.z) draw(); };
     // 在庫のアプリの ⚙ 設定を開く・閉じる（on を書かなければ、かわりばんこ。書いている途中の画面はやめる。12/5）
     opts.toggleSet = on => {
-      Object.assign(st.ui, { set: on == null ? !st.ui.set : !!on, mode: "", line: null, manual: false, pre: null, done: "", job: null, who: "", log: "" });
+      Object.assign(st.ui, { set: on == null ? !st.ui.set : !!on, mode: "", line: null, manual: false, pre: null, done: "", job: null, who: "", log: "", fb: null });
       st.picker = null; delete w.dataset.dirty;
       if (st.z) draw(true);
       if (typeof scrollTo === "function") scrollTo(0, 0);
@@ -457,8 +458,10 @@ function amariHTML(pre, unit) {
 function itemHTML(opts, place, st, iid, x, keeper, o = {}) {   // o.label＝まとめた行の中の短い名前・o.noLoc＝棚はまとめた行に出した（在庫のアプリ。12/5）
   const ui = st.ui, open = ui.iid === iid, orders = opts.getOrders ? opts.getOrders() : [], u = esc(x.unit);
   const price = nextPrice(x), ord = APP ? Number(((st.z || {}).onOrder || {})[iid]) || 0 : onOrder(orders, place, iid), low = lowOf(st.z, iid, x), am = amariQty(x), loc = locOf(x);
+  const fl = APP && x.key ? flangeOf(opts.catalog) : null, pRows = fl ? pipeRows(fl, x) : [], auto = pRows.some(r => r.p === PIPE_P), pipe = isPipe(fl, x), use = pipeUse(fl, pRows, qPress(fl, specKey(ui.q || "")));   // 配管用ボルト・ナット（在庫のアプリ。12/8）
   const tags = [
     ui.view !== "loc" && loc && !o.noLoc ? `<span class="zk-t">棚：${esc(loc)}</span>` : "",
+    pipe ? `<span class="zk-t pipe">${use ? esc(use.short) : "配管用（手で入れた）"}</span>` : "",
     am ? `<span class="zk-t am">余り ${esc(fmtQty(am))}${u}${APP ? "" : "（0円）"}</span>` : "",
     ord ? `<span class="zk-t">注文中 ${esc(fmtQty(ord))}${u}</span>` : "",
     low ? `<span class="zk-t low">少ない</span>` : "",
@@ -481,7 +484,7 @@ function itemHTML(opts, place, st, iid, x, keeper, o = {}) {   // o.label＝ま�
   else if (keeper && ui.mode === "min") edit = `<div class="zk-edit"><h4>知らせる数</h4>
       <label class="zk-qrow">残りがこの数より少なくなったら知らせる <input id="zkMin" class="inp zk-q zk-qbig" inputmode="decimal" value="${esc(x.min != null ? fmtQty(x.min) : "")}"> ${u}</label>
       <p class="hint">空にすると、知らせません。</p>${btns("minyes", "この数にする")}</div>`;
-  else if (keeper && ui.mode === "add") { const p = ui.pre || {}; edit = `<div class="zk-edit"><h4>足す</h4>
+  else if (keeper && ui.mode === "add") { const p = ui.pre || {}; edit = `<div class="zk-edit"><h4>足す</h4>${p.note ? `<p class="zk-pre">${esc(p.note)}</p>` : ""}
       <label class="zk-qrow">足す数 <input id="zkQty" class="inp zk-q zk-qbig" inputmode="decimal" value="${esc(p.qty || "")}"> ${u}</label>
       ${amariHTML(p, x.unit)}
       <label class="field"><span class="lab">理由・メモ（なくてもよい）</span><input id="zkWhy" class="inp" maxlength="100" placeholder="例 棚を整理して見つけた"></label>
@@ -495,11 +498,14 @@ function itemHTML(opts, place, st, iid, x, keeper, o = {}) {   // o.label＝ま�
         <input id="zkWho" class="inp" maxlength="40" autocomplete="off" placeholder="ほかの人（名前を書く）"></section>
       <p class="hint">${APP ? "材料費は、えらんだ工事の注番に入ります（金額は事務所のアプリで見られます）。" : "材料費は「単価×数」で、えらんだ工事の注番に入ります（工事の余りの分は 0円）。"}在庫の係のほかの端末に通知が行きます（同じ名前の端末には行きません）。</p>${btns("outyes", "在庫から出す")}</div>`;
   else if (keeper && ui.mode === "loc") edit = `<div class="zk-edit"><h4>棚を変える</h4>${locPickHTML(st.z, loc)}${btns("locyes", "この棚にする")}</div>`;
+  // 配管用に入れる・はずす（六角ボルトだけ。t＝入れる・f＝はずす（表にある）・n＝手で決めたのをやめる）
+  const pipeBtn = keeper && fl && x.key === fbHexKey(fl)
+    ? (([v, label]) => `<button type="button" class="linkbtn" data-zk="pipe" data-iid="${esc(iid)}" data-v="${v}">${label}</button>`)(pipe ? [auto ? "f" : "n", "配管用からはずす"] : auto ? ["n", "配管用にもどす"] : ["t", "配管用に入れる"]) : "";
   const acts = keeper ? `<div class="zk-acts"><button type="button" class="btn primary" data-zk="out" data-iid="${esc(iid)}">出す</button><button type="button" class="btn" data-zk="add" data-iid="${esc(iid)}">足す</button><button type="button" class="btn" data-zk="fix" data-iid="${esc(iid)}">数を直す</button></div>
-      <div class="row"><button type="button" class="linkbtn" data-zk="min" data-iid="${esc(iid)}">知らせる数を変える</button><button type="button" class="linkbtn" data-zk="loc" data-iid="${esc(iid)}">棚を変える</button></div>` : "";
+      <div class="row"><button type="button" class="linkbtn" data-zk="min" data-iid="${esc(iid)}">知らせる数を変える</button><button type="button" class="linkbtn" data-zk="loc" data-iid="${esc(iid)}">棚を変える</button>${pipeBtn}</div>` : "";
   return `<li class="open${low ? " zk-low" : ""}">${head}
     <div class="zk-body">
-      <div class="zk-meta">${APP ? "" : `<span>単価 ${priceTxt}</span>`}<span>知らせる数 ${x.min != null ? esc(fmtQty(x.min)) + u : "なし"}</span>${loc ? `<span>棚 ${esc(loc)}</span>` : ""}${amFrom.length ? `<span>余りの工事 ${amFrom.map(esc).join("・")}</span>` : ""}</div>
+      <div class="zk-meta">${APP ? "" : `<span>単価 ${priceTxt}</span>`}<span>知らせる数 ${x.min != null ? esc(fmtQty(x.min)) + u : "なし"}</span>${loc ? `<span>棚 ${esc(loc)}</span>` : ""}${amFrom.length ? `<span>余りの工事 ${amFrom.map(esc).join("・")}</span>` : ""}${pipe ? `<span>配管用：${use ? esc(use.full) : "表にないボルト（手で入れた）"}</span>` : auto ? `<span>配管用からはずした（表では ${esc(use.full)}）</span>` : use ? `<span>フランジ用の表：${esc(use.full)}（${PIPE_P} の表にないので、配管用には手で入れます）</span>` : ""}</div>
       ${low ? `<p class="zk-lowmsg">残りが知らせる数（${esc(fmtQty(x.min))}${u}）より少なくなりました${ord ? "（注文中の分があります）" : APP ? "。事務所に注文をたのんでください" : "。在庫用に注文してください"}</p>` : ""}
       ${low && !ord && !edit && !APP ? (p => p ? `<div class="row"><button type="button" class="btn" data-zk="again" data-iid="${esc(iid)}">前と同じに注文（${esc(p.supName)}・${esc(fmtQty(p.qty))}${u}）</button></div>` : "")(lastStockOrder(orders, place, iid)) : ""}
       ${edit || acts}
@@ -511,11 +517,12 @@ function listHTML(opts, place, st) {
   const z = st.z || {}, ui = st.ui, keeper = isWatcher(z, myUid()), all = zkItems(z);
   if (!all.length) return `<p class="empty">まだ在庫の品物はありません。${keeper ? "「＋ 品物を足す」で入れてください。" : ""}</p>`;
   const q = specKey(ui.q || "");
-  const items = q ? all.filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q)) : all;
+  const fl = APP ? flangeOf(opts.catalog) : null;
+  const items = q ? all.filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q) || pipeHit(fl, x, q)) : all;
   if (!items.length) return `<p class="empty">「${esc(ui.q)}」にあう品物はありません。</p>`;
   const li = ([iid, x], o) => itemHTML(opts, place, st, iid, x, keeper, o);
   const model = appModelOf(opts, st);
-  if (model) return appListHTML(st, model, li);   // 在庫のアプリ：種類のタブ・まとめた行（12/5）
+  if (model) return appListHTML(st, model, li, fl);   // 在庫のアプリ：種類のタブ・まとめた行（12/5）
   if (ui.view === "loc") return byLocHTML(items, li);
   return `<ul class="azl zkl">${items.slice().sort(([ia, a], [ib, b]) => (lowOf(z, ib, b) ? 1 : 0) - (lowOf(z, ia, a) ? 1 : 0)).map(i => li(i)).join("")}</ul>`;
 }
@@ -558,19 +565,88 @@ function shortName(spec, title) {
   for (const t of String(spec || "").split(/\s+/).filter(Boolean)) { const i = rm.indexOf(t); if (i >= 0) rm.splice(i, 1); else out.push(t); }
   return out.join(" ") || spec;
 }
-/** 品物の タブ・まとめた行 → { tab, gid, title, ord（ならべる順） } */
+/* ---------- ボルト・ナットのタブの見出し・配管用ボルト・ナット（フランジ用）（12/8 野村さん） ----------
+   - ボルト・ナットのタブは、品物の種類ごとの見出しに分ける（品物一覧の順＝注文のアプリと同じ：六角ボルト／配管用ボルト・ナット／Uボルト／…）。
+     見出しの中は今までどおり（SUS304 → ユニクロ・黒など → そのほか。サイズでまとめて、開くと長さごと）
+   - 六角ボルトのうち、品物一覧のフランジ用の表の 10K の行にあるボルト（例 M16×55(B,N)。材質は見ない）は、自動で「配管用ボルト・ナット」の見出しに出す（六角ボルトの見出しには出さない）
+   - 品物は1つのまま（六角ボルトの品物。注文の「在庫あり」も今までどおり合う）。見せる場所だけ変える
+   - 10K の表にないボルト（5K・20K だけで使うボルトも）は、品物を開いて「配管用に入れる」（品物の pipe: true）。10K の表にあるボルトを「配管用からはずす」と pipe: false
+   - 何A用か：札は「10K 25A〜50A用」、開くと 5K・20K の分も（「10K 25A〜50A／5K 80A・100A／20K 25A用」）。さがすで「50A」「5K 50A」「配管」「フランジ」と打っても出る */
+const ZK_SECT = ["bolt"];
+const flCache = new WeakMap();
+/** 品物一覧のフランジ用の品物（表があって、かくしていないもの）か null */
+function flangeOf(catalog) {
+  if (!catalog || !catalog.cats) return null;
+  if (flCache.has(catalog)) return flCache.get(catalog);
+  let fl = null;
+  for (const c of catalog.cats) { const it = c.items.find(i => i.calc === FB_CALC && fbRows(i).length); if (it) { fl = catalog.item.get(`${c.id}:${it.id}`) || null; break; } }
+  flCache.set(catalog, fl);
+  return fl;
+}
+const fbSet = fl => String((fl && fl.set) || "").trim() || "(B,N)";
+const PIPE_P = "10K";   // 自動で配管用に入れるのは、この圧力の表のボルトだけ（12/8 野村さん。5K・20K だけで使うボルトは手で入れる）
+/** 表のどの行のボルトか（六角ボルトで、サイズ・長さ・セットが表と同じ。材質は見ない）→ 表の行 [{ p, a, … }] */
+function pipeRows(fl, x) {
+  const v = (x && x.vals) || {};
+  if (!fl || !x || x.key !== fbHexKey(fl) || String(v["セット"] || "") !== fbSet(fl)) return [];
+  const d = String(v["サイズ"] || ""), len = String(v["長さ"] || "").normalize("NFKC").trim();
+  return fbRows(fl).filter(r => r.d === d && String(r.len) === len);
+}
+/** 10K の表にあるか（自動で配管用に入れるボルト） */
+const pipeAuto = (fl, x) => pipeRows(fl, x).some(r => r.p === PIPE_P);
+/** 配管用の見出しに出すか（pipe: true＝手で入れた・false＝手ではずした・ないとき＝10K の表にあれば） */
+const isPipe = (fl, x) => !!fl && !!x && x.key === fbHexKey(fl) && (x.pipe === true || (x.pipe !== false && pipeAuto(fl, x)));
+/** 配管の太さを、表の順に「25A〜50A」「65A・80A・100A」（表で3つ以上つづくときは〜） */
+function sizeRuns(fl, p, mine) {
+  const out = [];
+  let run = [];
+  const flush = () => { if (run.length >= 3) out.push(`${run[0]}〜${run[run.length - 1]}`); else out.push(...run); run = []; };
+  for (const a of fbSizes(fl, p).map(r => r.a)) { if (mine.includes(a)) run.push(a); else flush(); }
+  flush();
+  return out.join("・");
+}
+/** 何A用か → { short: "10K 25A〜50A用"（10K。10K にないボルトは表の順のはじめの圧力）, full: "10K 25A〜50A／5K 80A・100A用"（全部） }。表にないときは null */
+function pipeUse(fl, rows, pref = "") {   // pref＝先に出す圧力（さがす字に「5K」があるとき）
+  if (!fl || !rows.length) return null;
+  const ps = fbPresses(fl).filter(p => rows.some(r => r.p === p)), def = ps.includes(pref) ? pref : PIPE_P;
+  if (ps.includes(def)) ps.unshift(...ps.splice(ps.indexOf(def), 1));
+  const txt = p => `${p} ${sizeRuns(fl, p, rows.filter(r => r.p === p).map(r => r.a))}`;
+  return { short: `${txt(ps[0])}用`, full: `${ps.map(txt).join("／")}用` };
+}
+/** さがす字の圧力（「5K50A」→ 5K。ないときは ""） */
+const qPress = (fl, q) => (fl && q && fbPresses(fl).find(p => q.startsWith(specKey(p)) && q.length > specKey(p).length)) || "";
+/** さがす字が、配管用のボルトにあうか（「50A」＝10K の表の配管の太さ・「5K 50A」＝その圧力・「配管」「フランジ」＝見出しの名前。150A に 50A はあわない） */
+function pipeHit(fl, x, q) {
+  if (!q || !isPipe(fl, x)) return false;
+  if (/配管|フランジ/.test(q) && specKey(fl.name).includes(q)) return true;
+  return pipeRows(fl, x).some(r => q === specKey(r.p + r.a) || (r.p === PIPE_P && q === specKey(r.a)));
+}
+/** 品物を足す：配管用ボルト・ナットでえらんだもの → ふつうの六角ボルトの行（注文のアプリの fbLine と同じ品物・ボタン）か null */
+function fbStockLine(fl, hex, f) {
+  const r = fl && f && f.mat ? fbRow(fl, f.p, f.a) : null;
+  if (!r || !hex) return null;
+  const vals = { "材質": f.mat, "サイズ": r.d, "長さ": String(r.len), "セット": fbSet(fl) };
+  return { key: hex.key, cat: hex.cat, name: hex.name, vals, spec: buildSpec(hex, vals), unit: hex.unit || "組" };
+}
+/** 品物の タブ・まとめた行 → { tab, gid, title, ord（ならべる順）, sect・sectName（見出し） } */
 function groupOf(catalog, iid, x) {
   const it = x.key ? catalog.item.get(x.key) : null, cat = it && catalog.cats.find(c => c.id === it.cat);
   if (!cat) return { tab: OTHER_TAB, gid: "i:" + iid, title: x.spec, ord: [matRank(x.spec), 9999] };   // 手で書いた品物は、品名の字で材質を見る
   const idx = cat.all.findIndex(a => a.id === it.id), v = x.vals || {}, mr = matRank(gval(v, "材質"));
-  if (it.free) return { tab: cat.id, gid: "i:" + iid, title: x.spec, ord: [matRank(x.spec), idx] };
+  const sect = ZK_SECT.includes(cat.id), sec = { sect: it.key, sectName: it.name };   // 見出しに分けるタブは、ならべる順を 品物（見出し）→ 材質 → …
+  if (it.free) return { tab: cat.id, gid: "i:" + iid, title: x.spec, ord: sect ? [idx, matRank(x.spec)] : [matRank(x.spec), idx], ...sec };
   if (ZK_ACROSS.includes(cat.id)) {
     const m = gval(v, "材質"), d = gval(v, "呼び径");
     return { tab: cat.id, gid: `${cat.id}|${m}|${d}`, title: [m, d].filter(Boolean).join(" ") || it.name, ord: [mr, m, d] };
   }
-  const by = (ZK_GROUP[it.key] || ZK_GROUP[cat.id] || []).filter(k => v[k]);
   const optIdx = k => { const r = (it.opts || []).find(o => o[0] === k), i = r ? r[1].indexOf(v[k]) : -1; return i < 0 ? 999 : i; };
-  return { tab: cat.id, gid: `${it.key}|${by.map(k => v[k]).join("|")}`, title: buildSpec(it, Object.fromEntries(by.map(k => [k, v[k]]))) || it.name, ord: [mr, idx, ...by.map(optIdx)] };
+  const fl = sect ? flangeOf(catalog) : null;
+  if (fl && fl.cat === cat.id && isPipe(fl, x)) {   // 配管用ボルト・ナットの見出し（材質・サイズでまとめる。品物は六角ボルトのまま）
+    const by2 = ["材質", "サイズ"].filter(k => v[k]);
+    return { tab: cat.id, gid: `${fl.key}|${by2.map(k => v[k]).join("|")}`, title: buildSpec(it, Object.fromEntries(by2.map(k => [k, v[k]]))) || it.name, ord: [cat.all.findIndex(a => a.id === fl.id), mr, ...by2.map(optIdx)], sect: fl.key, sectName: fl.name };
+  }
+  const by = (ZK_GROUP[it.key] || ZK_GROUP[cat.id] || []).filter(k => v[k]);
+  return { tab: cat.id, gid: `${it.key}|${by.map(k => v[k]).join("|")}`, title: buildSpec(it, Object.fromEntries(by.map(k => [k, v[k]]))) || it.name, ord: sect ? [idx, mr, ...by.map(optIdx)] : [mr, idx, ...by.map(optIdx)], ...sec };
 }
 const ordCmp = (a, b) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -628,10 +704,10 @@ function sumText(items) {
   return [...u].map(([k, n]) => `${fmtQty(Math.round(n * 1000) / 1000)}${k}`).join("・");
 }
 const tabsHTML = (model, ui) => model && model.length ? `<div class="cats zk-tabs${ui.q ? " zk-off" : ""}" role="tablist" aria-label="品物の種類">${model.map(t => `<button type="button" role="tab" data-zk="tab" data-tab="${esc(t.id)}" aria-selected="${!ui.q && t.id === ui.tab}">${esc(t.name).replace(/・/g, "・<wbr>")}${t.low ? '<span class="zk-dot" role="img" aria-label="（少ない品物あり）"></span>' : ""}</button>`).join("")}</div>` : "";
-function appListHTML(st, model, li) {
+function appListHTML(st, model, li, fl) {
   const ui = st.ui, q = specKey(ui.q || "");
   if (q) {   // さがす：全部の種類から（品名は全部出す）
-    const hits = model.map(t => ({ ...t, hit: t.groups.flatMap(g => g.items).filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q)) })).filter(t => t.hit.length);
+    const hits = model.map(t => ({ ...t, hit: t.groups.flatMap(g => g.items).filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q) || pipeHit(fl, x, q)) })).filter(t => t.hit.length);
     if (!hits.length) return `<p class="empty">「${esc(ui.q)}」にあう品物はありません。</p>`;
     return `<p class="hint zk-all">全部の種類からさがしています（タブを押すと、さがすのをやめます）。</p>` + hits.map(t => `<h3 class="zk-loc">${esc(t.name)}<span class="n">${t.hit.length}</span></h3><ul class="azl zkl">${t.hit.map(i => li(i)).join("")}</ul>`).join("");
   }
@@ -646,6 +722,11 @@ function appListHTML(st, model, li) {
         <span class="zk-tags"><span class="zk-gsum">${g.items.length}種類・合計 ${esc(sumText(g.items))}</span>${loc ? `<span class="zk-t">棚：${esc(loc)}</span>` : ""}${g.low ? `<span class="zk-t low">少ない${g.low > 1 ? ` ${g.low}つ` : ""}</span>` : ""}</span></button>
       ${open ? `<ul class="azl zkl zk-sub">${g.items.map(i => li(i, { label: shortName(i[1].spec, g.title), noLoc: !!loc })).join("")}</ul>` : ""}</li>`;
   };
+  if (ZK_SECT.includes(tab.id)) {   // 品物の種類ごとの見出し（品物一覧の順。12/8）
+    const ss = [];
+    for (const g of tab.groups) { const s0 = ss[ss.length - 1]; if (s0 && s0.id === g.sect) s0.groups.push(g); else ss.push({ id: g.sect, name: g.sectName, groups: [g] }); }
+    return ss.map(s0 => `<h3 class="zk-loc zk-sect">${esc(s0.name)}<span class="n">${s0.groups.reduce((t, g) => t + g.items.length, 0)}</span></h3><ul class="azl zkl">${s0.groups.map(grp).join("")}</ul>`).join("");
+  }
   return `<ul class="azl zkl">${tab.groups.map(grp).join("")}</ul>`;
 }
 
@@ -741,6 +822,8 @@ function orderHTML(opts, place, z, items, pre = null) {   // pre＝{ sid, qty: {
 /** 品物を足す（12/5）：種類（現場と同じボタン。ないものは手で書く）→ 数 → 単位 → 置き場所（棚）→ 工事の余りか */
 function addItemHTML(opts, st) {
   const ui = st.ui, c = opts.catalog;
+  const fl = APP && c ? flangeOf(c) : null, flHex = fl && c.item.get(fbHexKey(fl));   // 配管用ボルト・ナット（在庫のアプリ。12/8）
+  if (!ui.line && !ui.manual && ui.fb && fl && flHex) return fbPickHTML(fl, flHex, ui.fb);
   if (!ui.line && !ui.manual) {
     const cats = c ? c.cats.filter(x => x.items.length) : [];
     const cat = cats.find(x => x.id === ui.cat) || cats.find(x => x.id === "bolt") || cats[0];
@@ -748,13 +831,13 @@ function addItemHTML(opts, st) {
       ${ui.done ? `<p class="zk-done" role="status">${esc(ui.done)}</p>` : ""}
       ${!c ? '<p class="muted">品物の一覧を読んでいます…</p>'
         : `<div class="pick az-cats">${cats.map(x => `<button type="button" data-zk="cat" data-cat="${esc(x.id)}" aria-pressed="${cat && x.id === cat.id}">${esc(x.name)}</button>`).join("")}</div>
-          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden && !it.free && !it.calc).map(it => `<button type="button" class="btn" data-zk="pickitem" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
+          <div class="az-items">${cat ? cat.items.filter(it => !it.hidden && !it.free && (!it.calc || (flHex && `${cat.id}:${it.id}` === fl.key))).map(it => it.calc ? `<button type="button" class="btn" data-zk="pickfb">${esc(it.name)}</button>` : `<button type="button" class="btn" data-zk="pickitem" data-key="${esc(`${cat.id}:${it.id}`)}">${esc(it.name)}</button>`).join("") : ""}</div>`}
       <p class="hint">現場と同じボタンでえらぶと、現場の依頼の品物と合います（事務所の画面に「工場に在庫あり」が出ます）。</p>
       <div class="row"><button type="button" class="btn" data-zk="manual">一覧にない品物（手で書く）</button><button type="button" class="btn" data-zk="cancel">${ui.done ? "おわる（一覧にもどる）" : "やめる"}</button></div></div>`;
   }
   const u0 = ui.line && ui.line.unit ? ui.line.unit : "組", units = UNITS.includes(u0) ? UNITS : [u0, ...UNITS];
   return `<div class="block az-add zk-edit"><h3>品物を足す</h3>
-    ${ui.line ? `<p class="zk-picked"><b>${esc(lineSpec(ui.line))}</b> <button type="button" class="linkbtn" data-zk="rechoose">えらびなおす</button></p>`
+    ${ui.line ? `<p class="zk-picked"><b>${esc(lineSpec(ui.line))}</b> <button type="button" class="linkbtn" data-zk="rechoose">えらびなおす</button></p>${isPipe(fl, ui.line) ? `<p class="hint">在庫の一覧では「${esc(fl.name)}」の見出しに出ます（品物は六角ボルトです）。</p>` : pipeRows(fl, ui.line).length ? `<p class="hint">在庫の一覧では、六角ボルトの見出しに出ます（${PIPE_P} の表にないため）。配管用に出すときは、入れたあと品物を開いて「配管用に入れる」を押してください。</p>` : ""}`
       : `<label class="field"><span class="lab">品名・寸法</span><textarea id="zkSpec" class="inp ta" rows="2" maxlength="300" placeholder="例 SUS304 全ねじ W3/8×1m"></textarea></label>`}
     <label class="zk-qrow">数 <input id="zkQty" class="inp zk-q zk-qbig" inputmode="decimal" aria-label="数"> <span class="zk-u">${esc(u0)}</span></label>
     <div class="field"><span class="lab">単位</span><div class="pick zk-units">${units.map(u => `<button type="button" data-zk="unit" data-v="${esc(u)}" aria-pressed="${u === u0}">${esc(u)}</button>`).join("")}</div><input type="hidden" id="zkUnit" value="${esc(u0)}"></div>
@@ -762,6 +845,19 @@ function addItemHTML(opts, st) {
     ${amariHTML(null, u0)}
     <p class="err zk-err" role="alert"></p>
     <div class="row"><button type="button" class="btn primary" data-zk="itemyes">在庫に入れる</button><button type="button" class="btn" data-zk="cancel">やめる</button></div></div>`;
+}
+
+/** 品物を足す：配管用ボルト・ナット（注文のアプリと同じ 圧力 → 配管の太さ → 材質。12/8）。足すと、ふつうの六角ボルトの品物になる */
+function fbPickHTML(fl, hex, f) {
+  const line = fbStockLine(fl, hex, f);
+  const chip = (zk, v, on, hint = "") => `<button type="button" data-zk="${zk}" data-v="${esc(v)}" aria-pressed="${on}">${esc(v)}${hint ? `<small>${esc(hint)}</small>` : ""}</button>`;
+  return `<div class="block az-add zk-fb"><h3>品物を足す：${esc(fl.name)}</h3>
+    <div class="field"><span class="lab">圧力</span><div class="pick">${fbPresses(fl).map(p => chip("fbp", p, p === f.p)).join("")}</div></div>
+    <div class="field"><span class="lab">配管の太さ</span><div class="pick zk-fbsz">${f.p ? fbSizes(fl, f.p).map(r => chip("fba", r.a, r.a === f.a, fbBolt(r))).join("") : '<span class="muted">先に圧力をえらんでください</span>'}</div></div>
+    <div class="field"><span class="lab">材質</span><div class="pick">${fbMats(fl).map(m => chip("fbm", m, m === f.mat)).join("")}</div></div>
+    <p class="hint">${line ? `<b class="zk-fbspec">${esc(line.spec)}</b> として入ります（ふつうの六角ボルトの品物）。在庫の一覧では${isPipe(fl, line) ? `「${esc(fl.name)}」の見出しに出ます` : `、六角ボルトの見出しに出ます（${PIPE_P} の表にないため）。配管用に出すときは、入れたあと品物を開いて「配管用に入れる」を押してください`}。` : "えらぶと、表からボルトの太さ・長さが決まります。"}</p>
+    <p class="err zk-err" role="alert"></p>
+    <div class="row"><button type="button" class="btn primary" data-zk="fbyes">これにする</button><button type="button" class="btn" data-zk="fbback">もどる</button></div></div>`;
 }
 
 /** 数を直す・棚卸し：へらすときは先に入った分から（材料費には入れない）。ふやすときは、さいごの単価のロットを足す */
@@ -794,7 +890,7 @@ const newLot = (q, am, amCh, price, by) => ({
 const amLog = (am, amCh, q, price) => (am ? { amari: true, amount: 0, ...(amCh ? { chuban: amCh } : {}) } : price != null ? { amount: Math.round(price * q) } : {});
 // 在庫の係の端末だけができること（12/5。ほかの端末にはボタンも出さない）
 const KEEPER_ONLY = ["fix", "min", "add", "out", "loc", "item", "tana", "fixyes", "minyes", "addyes", "outyes", "locyes", "itemyes", "tanayes",
-  "back", "backask", "pickitem", "gotoadd", "manual", "kick", "chg", "unwatch", "noirai"];
+  "back", "backask", "pickitem", "gotoadd", "manual", "kick", "chg", "unwatch", "noirai", "pipe", "pickfb", "fbyes"];
 
 async function onClick(e, w, opts, place, st, draw) {
   const t = e.target.closest("[data-zk]");
@@ -810,7 +906,7 @@ async function onClick(e, w, opts, place, st, draw) {
     const old = t.textContent; t.disabled = true; t.textContent = label;
     try { await fn(); } catch (ex) { t.disabled = false; t.textContent = old; throw ex; }
   };
-  const reset = (more = {}) => Object.assign(ui, { mode: "", line: null, manual: false, pre: null, done: "", job: null, who: "", log: "", ...more });
+  const reset = (more = {}) => Object.assign(ui, { mode: "", line: null, manual: false, pre: null, done: "", job: null, who: "", log: "", fb: null, ...more });
   if (KEEPER_ONLY.includes(a) && !keeper) { toast("在庫の係の端末だけができます"); return; }
 
   /* 見る（だれでも） */
@@ -892,6 +988,34 @@ async function onClick(e, w, opts, place, st, draw) {
     draw(true); return;
   }
   if (a === "manual") { ui.manual = true; draw(true); return; }
+  /* 品物を足す：配管用ボルト・ナット（12/8）。圧力 → 配管の太さ → 材質 → 「これにする」 */
+  if (a === "pickfb") {
+    const fl = flangeOf(opts.catalog); if (!fl) return;
+    const ps = fbPresses(fl), def = String(fl.pressDef || "").trim();
+    ui.fb = { p: ps.includes(def) ? def : ps.includes("10K") ? "10K" : ps[0] || "", a: "", mat: fbMats(fl)[0] }; ui.done = ""; draw(true); return;
+  }
+  if (["fbp", "fba", "fbm"].includes(a) && ui.fb) {
+    const fl = flangeOf(opts.catalog), v = t.dataset.v; if (!fl) return;
+    if (a === "fbp") ui.fb = { ...ui.fb, p: v, a: fbRow(fl, v, ui.fb.a) ? ui.fb.a : "" };
+    else ui.fb = { ...ui.fb, [a === "fba" ? "a" : "mat"]: v };
+    draw(true); return;
+  }
+  if (a === "fbback") { ui.fb = null; draw(true); return; }
+  if (a === "fbyes") {
+    const c = opts.catalog, fl = flangeOf(c), f = ui.fb || {};
+    if (!f.p) return err("圧力をえらんでください");
+    if (!f.a) return err("配管の太さをえらんでください");
+    if (!f.mat) return err("材質をえらんでください");
+    const line = fl && fbStockLine(fl, c.item.get(fbHexKey(fl)), f);
+    if (!line) return err("六角ボルトか表が品物一覧にありません（事務所の ⚙ 設定の品物一覧をたしかめてください）");
+    const same = zkMatch(z, line);
+    if (same) {   // もう在庫にある：その品物の「足す」へ
+      reset({ mode: "add", iid: same[0], view: "name", q: "", pre: { note: `「${same[1].spec}」は、もう在庫にあります。ここで足してください。` } }); draw(true);
+      const f2 = w.querySelector(".zk-edit"); if (f2) f2.scrollIntoView({ block: "center" });
+      return;
+    }
+    ui.fb = null; ui.line = line; draw(true); return;
+  }
   if (a === "rechoose") { ui.line = null; ui.manual = false; draw(true); return; }
   if (a === "pickitem") {   // 現場と同じ「品物をえらぶ」画面。えらんだら台帳にもどる
     const back = line => openZaiko(opts, { ...ui, mode: "item", line: line || null, done: "" });
@@ -904,6 +1028,16 @@ async function onClick(e, w, opts, place, st, draw) {
     return;
   }
   if (a === "backask") { reset({ mode: "backask", log: t.dataset.log }); draw(true); return; }
+  if (a === "pipe") {   // 配管用に入れる・はずす（見せる場所だけ。品物・数はそのまま。12/8）
+    const iid = t.dataset.iid, x0 = (z.items || {})[iid];
+    if (!x0) return;
+    const v = t.dataset.v === "t" ? true : t.dataset.v === "f" ? false : null, on = v === true || (v === null && x0.pipe === false);
+    return busy("しまっています…", async () => {
+      await update(ref(db, `${base}/items/${iid}`), { pipe: v, at: serverTimestamp(), by });
+      toast(on ? `${x0.spec}：「配管用ボルト・ナット」に出します` : `${x0.spec}：配管用からはずしました（「六角ボルト」に出します）`);
+      reset({ iid }); draw(true);
+    });
+  }
 
   const x = (z.items || {})[ui.iid];
   if (["fixyes", "minyes", "addyes", "outyes", "locyes"].includes(a) && !x) return err("在庫の品物が見つかりません（ほかの端末で消したかもしれません）");
