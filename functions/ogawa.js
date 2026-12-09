@@ -4,7 +4,7 @@
 //   （工場の在庫の「注文中の数」を在庫のアプリに見せる zaiko.js と同じやり方）
 // - 材料費の決まりは、事務所の画面の「工事ごと」・台帳と同じ：請求書の金額（seikyu）、まだなら納品書の金額（nouhin）。
 //   取り消した注文（cancelled）は数えない。工場の在庫の「工事の余り」から出した分は 0円（もともと金額 0）
-// - 入れる工事：会社の表（/common/kaisha）で名前が「小川ポンプ」で始まる会社の注番（頭2文字）と、HD（東動力。小川P請求で小川ポンプとして扱う）
+// - 入れる工事：会社の表（/common/kaisha）で名前が「小川ポンプ」で始まる会社の注番（頭2文字）と、HD（東動力）・ND（西動力。12/9）（小川P請求で小川ポンプとして扱う）
 // - 写しの中身：{ total（材料費の合計・税抜）, n（注文の数）, noAmt（金額がまだの注文の数）, mekki（うち めっき代）,
 //   zaiko（うち 工場の在庫から）, kenmei（いちばん新しい注文の件名）, at（作った時刻） }。材料屋の名前・品物・単価は入れない
 // - 写しは、サーバーだけが書く（ルールで、端末からは書けない）。読むのは役割 ogawa の端末と事務所の端末
@@ -15,7 +15,7 @@ import { db, requireOffice } from "./lib.js";
 
 const OPTS = { region: "asia-southeast1", instance: "yotsuba-daicho-default-rtdb", maxInstances: 3, memory: "256MiB", timeoutSeconds: 60 };
 const CHUBAN_RE = /^[A-Z]{2}\d{5}$/;   // 注番の形（英字2文字＋年2けた＋件数3けた）。ちがう形（手で書いた変な注番）は写さない
-const EXTRA = ["HD"];                    // 会社の表で小川ポンプでなくても入れる頭（HD＝東動力。12/8 本人）
+const EXTRA = ["HD", "ND"];              // 会社の表で小川ポンプでなくても入れる頭（HD＝東動力 12/8・ND＝西動力 12/9。野村さん）
 
 /** 材料費（事務所の画面 js/chumon.js の cost と同じ）。金額がまだなら null */
 export const cost = o => (o.seikyu != null ? Number(o.seikyu) || 0 : o.nouhin != null ? Number(o.nouhin) || 0 : null);

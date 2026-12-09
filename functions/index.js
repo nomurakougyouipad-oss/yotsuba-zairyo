@@ -24,6 +24,8 @@ export { zairyoAzukariUse } from "./azukari.js";
 export { zairyoZaikoOnOrder } from "./zaiko.js";
 // 小川P請求（別の Firebase）に、小川ポンプの工事の材料費の合計だけを見せる写し（12/8 野村さん 案B）
 export { zairyoOgawaExport, zairyoOgawaExportAll } from "./ogawa.js";
+// 現場のスマホの「工事で見る」：依頼・注文が変わったら、注番ごとに金額なしの写しを作る（12/9 野村さん 案A）
+export { zairyoKoujiExport, zairyoKoujiExportReq, zairyoKoujiExportAll } from "./kouji.js";
 
 setGlobalOptions({ region: "asia-southeast1", maxInstances: 3, memory: "256MiB", timeoutSeconds: 30 });
 initializeApp();

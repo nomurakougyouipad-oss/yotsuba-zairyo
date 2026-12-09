@@ -343,7 +343,7 @@
       },
       "requests": {
         ".read": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && query.orderByChild == 'chumonsha' && query.equalTo == auth.token.zr_name))",
-        ".indexOn": ["chumonsha", "sentAt"],
+        ".indexOn": ["chumonsha", "sentAt", "chuban"],
         "$id": {
           ".read": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && data.child('chumonsha').val() == auth.token.zr_name))",
           ".write": "auth != null && ((auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office') || (auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba' && !data.exists() && newData.child('chumonsha').val() == auth.token.zr_name && newData.child('uid').val() == auth.uid && newData.child('status').val() == 'sent'))",
@@ -613,6 +613,10 @@
       "export": {
         "ogawa": {
           ".read": "auth != null && ((auth.token.zr_role == 'ogawa' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'ogawa') || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'))",
+          ".write": false
+        },
+        "kouji": {
+          ".read": "auth != null && ((auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba') || (auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'))",
           ".write": false
         }
       },

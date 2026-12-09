@@ -260,6 +260,7 @@ function kListHTML() {
       </form>
     </div>
     ${q ? "" : ogawaHTML()}
+    ${q ? "" : koujiHTML()}
     ${hid.length ? `<details class="block hidbox" id="hidK"><summary>かくしているもの（${hid.length}）</summary>
       <ul class="klist">${hid.map(kRow).join("")}</ul>
       <p class="hint">かくすと、えらぶ一覧には出なくなります。今までの注番の名前は、そのまま出ます。</p></details>` : ""}
@@ -270,13 +271,13 @@ function kListHTML() {
 /* 小川P請求の写し（12/8 野村さん 案B）：サーバーが注文から作る「小川ポンプの工事の材料費の合計」（/zairyo/export/ogawa。functions/ogawa.js）。
    注文が変わると自動で作りなおす。はじめの1回と、会社の表で小川ポンプの会社を足した・名前を変えたときは、ここで全部作りなおす（zairyoOgawaExportAll） */
 let ogBusy = false, ogNote = null;
-const OG_EXTRA = ["HD"];   // functions/ogawa.js の EXTRA と同じ（HD＝東動力。小川P請求で小川ポンプとして扱う）
+const OG_EXTRA = ["HD", "ND"];   // functions/ogawa.js の EXTRA と同じ（HD＝東動力・ND＝西動力 12/9。小川P請求で小川ポンプとして扱う）
 const ogHeads = () => [...Object.entries(S.kaisha || {}).filter(([, v]) => v && String(v.name || "").startsWith("小川ポンプ")).map(([k]) => k).sort(), ...OG_EXTRA]
   .filter((k, i, a) => a.indexOf(k) === i);
 function ogawaHTML() {
   return `
     <div class="block"><h3>小川P請求の写し（材料費の合計）</h3>
-      <p class="muted">小川P請求（小川ポンプ請求アプリ）に、小川ポンプの工事の材料費の合計だけを見せています（材料屋・品物・単価は見せません）。入る注番の頭：<b>${ogHeads().map(esc).join("・")}</b>（会社の名前が「小川ポンプ」で始まる会社と、HD 東動力）</p>
+      <p class="muted">小川P請求（小川ポンプ請求アプリ）に、小川ポンプの工事の材料費の合計だけを見せています（材料屋・品物・単価は見せません）。入る注番の頭：<b>${ogHeads().map(esc).join("・")}</b>（会社の名前が「小川ポンプ」で始まる会社と、HD 東動力・ND 西動力）</p>
       <button type="button" class="btn" data-ogawa${ogBusy ? " disabled" : ""}>${ogBusy ? "作りなおしています…" : "小川P請求の写しを作りなおす"}</button>
       ${ogNote ? `<p class="${ogNote.ok ? "ok-note" : "err"}" role="status">${esc(ogNote.text)}</p>` : ""}
       <p class="hint">注文が変わると、写しは自動で作りなおします。小川ポンプの会社を足した・名前を変えたときは、このボタンを押してください。</p>
@@ -293,6 +294,32 @@ async function ogawaRebuild() {
     ogNote = { ok: false, text: `作りなおせませんでした（${errorText(err)}）` };
   } finally {
     ogBusy = false; draw(true);
+  }
+}
+
+/* 工事で見るの写し（12/9 野村さん 案A）：サーバーが依頼・注文から作る、注番ごとの「だれが・いつ・何を・いくつ・届いたか」（/zairyo/export/kouji。functions/kouji.js）。
+   現場のスマホの「工事で見る」が読む（金額・単価・材料屋は入れない）。依頼・注文が変わると自動で作りなおす。はじめの1回と、おかしいときは、ここで全部作りなおす（zairyoKoujiExportAll） */
+let kjBusy = false, kjNote = null;
+function koujiHTML() {
+  return `
+    <div class="block"><h3>工事で見るの写し（現場のスマホ）</h3>
+      <p class="muted">現場のスマホの「工事で見る」に、工事ごとの「だれが・いつ・何を・いくつ・届いたか」を見せています（金額・単価・材料屋の名前は見せません）。</p>
+      <button type="button" class="btn" data-kjcopy${kjBusy ? " disabled" : ""}>${kjBusy ? "作りなおしています…" : "工事で見るの写しを作りなおす"}</button>
+      ${kjNote ? `<p class="${kjNote.ok ? "ok-note" : "err"}" role="status">${esc(kjNote.text)}</p>` : ""}
+      <p class="hint">依頼や注文が変わると、写しは自動で作りなおします。はじめの1回と、現場のスマホの「工事で見る」がおかしいときに押してください。</p>
+    </div>`;
+}
+async function koujiRebuild() {
+  if (kjBusy) return;
+  kjBusy = true; kjNote = null; draw(true);
+  try {
+    const r = (await call("zairyoKoujiExportAll", { timeout: 300000 })()).data || {};
+    const d = new Date();
+    kjNote = { ok: true, text: `作りなおしました（${Number(r.count) || 0}件の注番・品物 ${Number(r.items) || 0}点・${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}）` };
+  } catch (err) {
+    kjNote = { ok: false, text: `作りなおせませんでした（${errorText(err)}）` };
+  } finally {
+    kjBusy = false; draw(true);
   }
 }
 
@@ -997,6 +1024,7 @@ async function onClick(e) {
 
   if ("backup" in d) return doBackup();
   if ("ogawa" in d) return ogawaRebuild();
+  if ("kjcopy" in d) return koujiRebuild();   // data-kouji は事務所の画面の工事のカードで使っているので、べつの名前
   if ("aiping" in d) return pingAi();
   if ("pushon" in d) return pushDo("on");
   if ("faxtest" in d) return faxTest();
