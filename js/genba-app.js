@@ -6,6 +6,9 @@
 //   事務所がまだ注文していない（ordered がない）あいだは「取り消す」ができる。消さずに status を "cancelled" にする
 // - ★いつもの：自分が送った品物を、多い順に（取り消したものは数えない）
 // - 進み具合（注文した・届いた）と金額は、11章 5 で事務所の注文ができてから出す
+// - 工事で見る（12/9 野村さん 案A）：工事（日報の注番）をえらぶと、その工事でみんながたのんだ物と、届いたかどうかが見られる。
+//   読むのはサーバーが作る金額なしの写し /zairyo/export/kouji だけ（functions/kouji.js。注文 /zairyo/orders は今までどおり自分の名前の分だけ）。
+//   金額・単価・材料屋の名前は、だれの分でも出さない（アプリで送った自分の分の金額は、今までどおり「送ったもの」）。写しはタブを開いたときに読みはじめる
 import { ref, onValue, push, update, query, orderByChild, equalTo, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, auth } from "./firebase.js";
 import { $, esc, zenkana, toast, runChecks, checkRow, openSheet, closeSheet, loadDraft, clearDraft, keepPlace } from "./common.js";
@@ -53,6 +56,38 @@ function progress(r, os = []) {
 const ZK_PLACES = { p1: "松前工場", p2: "伊予工場", p3: "東方工場" };
 const zkPlace = l => ZK_PLACES[(l && l.stock && l.stock.place) || "p2"] || "工場";
 const zkPickup = l => `工場の在庫から出します（${zkPlace(l)}に取りに来てください）`;
+/* ---------- 工事で見る（12/9）：写しの品物のようす ----------
+   s：c＝事務所で確認中・w＝注文した・p＝一部届いた（加工品）・a＝届いた・z＝工場の在庫から（全部）・n＝事務所：注文しない
+   zq・zp＝工場の在庫から出した数と工場（のこりは s のようす）。functions/kouji.js と同じ */
+const KJ_HOW = { app: "アプリで", tel: "電話・LINE で", kakou: "加工品（事務所）", nouhin: "納品書から（事務所）", mitsumori: "見積から（事務所）", mekki: "めっき（事務所）" };
+const kjWait = l => l.s === "c" || l.s === "w" || l.s === "p";
+const kjGot = l => l.s === "a" || l.s === "z";
+function kjState(l) {
+  const u = l.u || "", want = Number(l.q) - (Number(l.zq) || 0);
+  const b = l.s === "c" ? { cls: "s1", text: "事務所で確認中（まだ注文していない）" }
+    : l.s === "w" ? { cls: "s2", text: `注文した・まだ届いていない${kjDay(l.plan) ? `（${kjDay(l.plan)} 届く予定）` : ""}` }
+    : l.s === "p" ? { cls: "s2", text: `一部届いた（${fmtQty(l.gq)}${u}／${fmtQty(want)}${u}）` }
+    : l.s === "a" ? { cls: "s3", text: `届いた${l.d ? " " + md(l.d) : ""}${l.p ? `（${l.p}）` : ""}` }
+    : l.s === "z" ? { cls: "s3", text: `工場の在庫から出します（${l.zp || "工場"}に取りに来てください）` }
+    : l.s === "n" ? { cls: "s0", text: "事務所：注文しない" }
+    : { cls: "s1", text: "" };
+  // 一部だけ工場の在庫から：2行に分ける（上＝在庫の分、下＝のこりのようす）
+  if (l.zq && l.s !== "z") return { cls: b.cls, text: `のこり ${fmtQty(want)}${u}：${b.text}`, pre: `在庫から ${fmtQty(l.zq)}${u}：${l.zp || "工場"}に取りに来てください` };
+  return b;
+}
+/** 届く予定の日 YYYY-MM-DD → m/d */
+const kjDay = s => { const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${Number(m[1])}/${Number(m[2])}` : ""; };
+/** さがす字をそろえる（全角・半角、大文字・小文字、空白を見ない） */
+const kjNorm = s => String(s ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, "");
+/** 品物の字（半角カナは全角に。かっこなどの全角はそのまま）。さがした字があれば色をつける
+ *  色をつける所は、全角の英数字を半角に・大文字にしてくらべる（字の数が変わらないように） */
+const kjFold = s => s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).toUpperCase();
+function kjMark(text, q) {
+  const t = zenkana(String(text ?? "")), w = kjFold(zenkana(String(q ?? "")).trim());
+  const i = w ? kjFold(t).indexOf(w) : -1;
+  return i < 0 ? esc(t) : esc(t.slice(0, i)) + "<mark>" + esc(t.slice(i, i + w.length)) + "</mark>" + esc(t.slice(i + w.length));
+}
+
 /** 品物ごとのようす */
 function lineStatus(l, os, r) {
   if (l.skip) return { cls: "s0", text: `事務所：注文しない${l.skip.why ? `（${l.skip.why}）` : ""}` };   // 11/10
@@ -74,7 +109,11 @@ export function startGenbaApp(main, me) {
     cart: loadCart(), sending: false, last: null,
     reqs: null,   // 自分が送った依頼 [{id, …}]（新しい順）
     orders: [],   // 自分の依頼から事務所が作った注文
+    kj: null,     // 工事で見るの写し {注番: 写し}（タブを開いたときに読みはじめる。読めないときは {} と kjErr）
+    kjErr: "",
   };
+  // 工事で見る：kjCb＝開いている工事（"" なら工事をえらぶ画面）・kjQ＝工事をさがす字・kjOwner＝担当でしぼる・kjF＝全部／まだ／届いた・kjJq＝工事の中でさがす字
+  let kjCb = "", kjQ = "", kjOwner = "", kjF = "all", kjJq = "", kjMore = false, kjWatching = false;
   const ordersFor = reqId => st.orders.filter(o => o.reqId === reqId);
   let picker = null, nippoRow = null, askDel = "";
   let chkOpen = false;   // 「送ったもの」の「つながりのたしかめ」を開いているか（かきなおしても開いたまま。11/2）
@@ -84,9 +123,9 @@ export function startGenbaApp(main, me) {
   let pendingY = null;
   try {
     const p = JSON.parse(localStorage.getItem(PLACE_KEY) || "null");
-    if (p && Date.now() - p.at < 30 * 60 * 1000 && ["tanomu", "sent", "cart"].includes(p.tab)) { st.tab = p.tab; pendingY = p.y > 0 ? p.y : null; }
+    if (p && Date.now() - p.at < 30 * 60 * 1000 && ["tanomu", "sent", "cart", "kouji"].includes(p.tab)) { st.tab = p.tab; pendingY = p.y > 0 ? p.y : null; kjCb = p.tab === "kouji" ? String(p.kj || "") : ""; }
   } catch (err) { }
-  const savePlace = () => { try { localStorage.setItem(PLACE_KEY, JSON.stringify({ tab: st.tab, y: Math.round(window.scrollY), at: Date.now() })); } catch (err) { } };
+  const savePlace = () => { try { localStorage.setItem(PLACE_KEY, JSON.stringify({ tab: st.tab, y: Math.round(window.scrollY), at: Date.now(), ...(st.tab === "kouji" && kjCb ? { kj: kjCb } : {}) })); } catch (err) { } };
   document.addEventListener("visibilitychange", () => { if (document.hidden) savePlace(); });
   window.addEventListener("pagehide", savePlace);
   const stopPending = () => { pendingY = null; };   // さわったら、もうもどさない（8秒たっても）
@@ -97,9 +136,10 @@ export function startGenbaApp(main, me) {
 
   main.innerHTML = `
     <div class="g-tools"><button type="button" class="btn websearch" id="webBtn">🔍 ネットでさがす</button></div>
-    <div class="ph-tabs" role="tablist" aria-label="画面">
+    <div class="ph-tabs three" role="tablist" aria-label="画面">
       <button type="button" role="tab" data-gtab="tanomu">たのむ</button>
       <button type="button" role="tab" data-gtab="sent">送ったもの</button>
+      <button type="button" role="tab" data-gtab="kouji">工事で見る</button>
     </div>
     <div id="gBody" class="stack"></div>
     <div id="cartBar" class="cartbar" hidden></div>`;
@@ -113,13 +153,14 @@ export function startGenbaApp(main, me) {
     if (st.tab === "tanomu") body.innerHTML = tanomuHTML();
     else if (st.tab === "cart") { body.innerHTML = cartHTML(); mountPicker(); }
     else if (st.tab === "done") body.innerHTML = doneHTML();
+    else if (st.tab === "kouji") { watchKouji(); body.innerHTML = kjCb ? kjJobHTML() : kjListHTML(); }
     else { body.innerHTML = sentHTML(); mountChecks(); }
     bar.hidden = st.tab !== "tanomu";
     bar.innerHTML = barHTML();
     if (pendingY != null && document.documentElement.scrollHeight - window.innerHeight >= pendingY - 2) { window.scrollTo(0, pendingY); pendingY = null; }
   }
   // データが変わったときのかきなおし：見ていたカード・品物を同じ高さにのこす（js/common.js の keepPlace。タブを押したときは、ふつうの draw）
-  const redraw = () => keepPlace(body, "[data-sent],[data-item]", draw);
+  const redraw = () => keepPlace(body, "[data-sent],[data-item],[data-kouji],[data-kgrp]", draw);
 
   /* ---------- たのむ ---------- */
   /** ★いつもの：自分が送った品物（品物・品名・メモが同じものをまとめる）を、多い順に12こまで */
@@ -381,6 +422,134 @@ export function startGenbaApp(main, me) {
       </section>`;
   }
 
+  /* ---------- 工事で見る（12/9 野村さん 案A。見本 docs/mihon/kouji-miru-mihon.html） ----------
+     工事をえらぶ（日報の工事。担当でしぼる・注番・件名・会社名・品物の名前でさがす）→ その工事の中身（たのんだまとまりごと・新しい順。全部／まだ／届いた・品物でさがす） */
+  /** 写しを読みはじめる（タブを開いたときに1回だけ。ルールで、現場のスマホと事務所だけが読める） */
+  function watchKouji() {
+    if (kjWatching) return;
+    kjWatching = true;
+    onValue(ref(db, "zairyo/export/kouji"), s => { st.kj = s.val() || {}; st.kjErr = ""; if (st.tab === "kouji") kjRedraw(); },
+      ex => { st.kj = {}; st.kjErr = errorText(ex); if (st.tab === "kouji") kjRedraw(); });
+  }
+  /** データが変わったとき：さがす欄に入れている途中なら、一覧だけかきなおす（欄から出ないように） */
+  function kjRedraw() {
+    const a = document.activeElement;
+    if (a && ((a.id === "kjQ" && !kjCb) || (a.id === "kjJq" && kjCb))) return paintKj();
+    redraw();
+  }
+  function paintKj() {
+    const box = kjCb ? $("#kjGroups", body) : $("#kjList", body);
+    if (!box) return draw();
+    keepPlace(body, "[data-kouji],[data-kgrp]", () => { box.innerHTML = kjCb ? kjGroupsHTML() : kjRowsHTML(); });
+  }
+  /** 工事をえらぶ画面にもどる：1つ前がその画面なら「← 戻る」と同じ（見ていた所にもどる）。ちがえば、いちばん上から */
+  function kjBack() {
+    const top = navPeek();
+    if (top && top.tab === "kouji" && !top.kj && !top.sheet && navBack()) return;
+    kjCb = ""; kjJq = "";
+    draw();
+    window.scrollTo(0, 0);
+  }
+  const kjKaisha = cb => { const k = st.kaisha[String(cb).slice(0, 2)]; return (k && k.name) || ""; };
+  /** えらべる工事：日報の工事（常設も）＋写しがあって日報の一覧にない注番（終わった工事・手で書いた注番） */
+  function kjJobs() {
+    const jobs = st.jobs ? [...st.jobs.open, ...st.jobs.fixed] : [];
+    const seen = new Set(jobs.map(j => j.chuban));
+    for (const cb of Object.keys(st.kj || {})) {
+      if (seen.has(cb)) continue;
+      const j = st.jobs && st.jobs.all.get(cb);
+      jobs.push({ chuban: cb, kenmei: (j && j.kenmei) || st.kj[cb].kenmei || "", tantou: (j && j.tantou) || "", note: j ? "日報で終わった工事" : "日報にない注番" });
+    }
+    return jobs;
+  }
+  const kjNameHit = (j, q) => kjNorm(`${j.chuban} ${zenkana(j.kenmei)} ${kjKaisha(j.chuban)}`).includes(q);
+  // 品物を、たのんだのが新しい順に（さがして見つけた品物は、新しいものを先に出す）
+  const kjLines = c => Object.values((c && c.g) || {}).filter(Boolean).sort((a, b) => (b.at || 0) - (a.at || 0)).flatMap(g => Object.values(g.l || {}).filter(Boolean));
+  function kjListHTML() {
+    const jobs = kjJobs(), oc = {};
+    jobs.forEach(j => { if (j.tantou) oc[j.tantou] = (oc[j.tantou] || 0) + 1; });
+    const owners = Object.keys(oc).sort((a, b) => (oc[b] - oc[a]) || a.localeCompare(b, "ja"));
+    if (kjOwner && !oc[kjOwner]) kjOwner = "";
+    return `
+      <section class="ph-sec">
+        <h3>どの工事を見る？</h3>
+        <p class="hint">えらんだ工事で、みんながたのんだ物と、届いたかどうかが見られます。金額は出ません。</p>
+        ${st.kjErr ? `<p class="warn">工事で見るを読めませんでした（${esc(st.kjErr)}）。事務所に知らせてください。</p>` : ""}
+        <div class="owners" aria-label="担当でしぼる">
+          <button type="button" data-kowner="" aria-pressed="${kjOwner === ""}">すべて<span class="n">${jobs.length}</span></button>
+          ${owners.map(o => `<button type="button" data-kowner="${esc(o)}" aria-pressed="${kjOwner === o}">${esc(o)}${o === me.name ? "<small>（自分）</small>" : ""}<span class="n">${oc[o]}</span></button>`).join("")}
+        </div>
+        <input id="kjQ" class="inp" type="search" placeholder="注番・件名・会社名・品物の名前でさがす" autocomplete="off" aria-label="注番・件名・会社名・品物の名前でさがす" value="${esc(kjQ)}">
+        <div class="jobs" id="kjList">${kjRowsHTML()}</div>
+      </section>`;
+  }
+  const KJ_FIRST = 15;   // ふだんは上の15件だけ（画面が長くならないように）。さがすときは全部
+  function kjRowsHTML() {
+    if (!st.kj) return '<p class="muted">読んでいます…</p>';   // 日報がまだ読めていなくても、写しのある工事は出す
+    const q = kjNorm(kjQ);
+    const list = kjJobs().filter(j => !kjOwner || j.tantou === kjOwner).map(j => {
+      const c = st.kj[j.chuban] || null;
+      const hits = q && c ? kjLines(c).filter(l => kjNorm(l.t).includes(q)) : [];
+      return { j, c, ok: !q || kjNameHit(j, q), hits };
+    }).filter(x => x.ok || x.hits.length);
+    // たのんだ工事を、さいごにたのんだ順に上へ。ほかは注番の新しい順
+    list.sort((a, b) => ((b.c && b.c.last) || 0) - ((a.c && a.c.last) || 0) || b.j.chuban.slice(2).localeCompare(a.j.chuban.slice(2)));
+    if (!list.length) return '<p class="hint">あてはまる工事がありません。</p>';
+    const rest = q || kjMore ? 0 : Math.max(0, list.length - KJ_FIRST);
+    return list.slice(0, list.length - rest).map(({ j, c, hits }) => `
+      <button type="button" class="kj${c ? "" : " none"}" data-kouji="${esc(j.chuban)}">
+        <span class="chuban">${esc(j.chuban)}</span><span class="kenmei">${esc(zenkana(j.kenmei))}</span>
+        <span class="jmeta">${[zenkana(kjKaisha(j.chuban)), j.tantou ? "担当 " + j.tantou : "", j.note || ""].filter(Boolean).map(esc).join("・")}</span>
+        ${c ? `<span class="jcount">${Number(c.n) || 0}点・${Number(c.people) || 0}人${c.wait ? `・<span class="w">まだ ${Number(c.wait)}点</span>` : "・全部届いた"}${c.last ? `<span class="z">　さいごは ${md(c.last)}</span>` : ""}</span>`
+          : '<span class="jcount"><span class="z">まだ、だれもたのんでいません</span></span>'}
+        ${hits.length ? `<span class="jhit">${kjMark(hits[0].t, kjQ)}${hits.length > 1 ? `<span class="hint"> ほか${hits.length - 1}点</span>` : ""}</span>` : ""}
+      </button>`).join("") + (rest ? `<button type="button" class="more" data-kmore>ほかの工事も見る（あと ${rest}件）</button>` : "");
+  }
+  function kjJobHTML() {
+    const c = st.kj && st.kj[kjCb];
+    const j = kjJobs().find(x => x.chuban === kjCb) || { chuban: kjCb, kenmei: (c && c.kenmei) || "" };
+    const ls = kjLines(c), n = { all: ls.length, wait: ls.filter(kjWait).length, got: ls.filter(kjGot).length };
+    return `
+      <div class="kj-head">
+        <button type="button" class="backlink" data-kback>← 工事をえらびなおす</button>
+        <span class="chuban big">${esc(kjCb)}</span><span class="kenmei">${esc(zenkana(j.kenmei))}</span>
+      </div>
+      ${st.kj === null ? '<p class="muted">読んでいます…</p>'
+        : !c ? `${st.kjErr ? `<p class="warn">工事で見るを読めませんでした（${esc(st.kjErr)}）。事務所に知らせてください。</p>` : ""}<p class="empty">この工事では、まだだれもたのんでいません。</p>`
+        : `
+      <div class="owners" aria-label="しぼる">
+        <button type="button" data-kf="all" aria-pressed="${kjF === "all"}">全部<span class="n">${n.all}</span></button>
+        <button type="button" data-kf="wait" aria-pressed="${kjF === "wait"}">まだ<span class="n">${n.wait}</span></button>
+        <button type="button" data-kf="got" aria-pressed="${kjF === "got"}">届いた<span class="n">${n.got}</span></button>
+      </div>
+      <input id="kjJq" class="inp" type="search" placeholder="この工事の品物でさがす（例 M12）" autocomplete="off" aria-label="この工事の品物でさがす" value="${esc(kjJq)}">
+      <div class="stack" id="kjGroups">${kjGroupsHTML()}</div>
+      <p class="hint">金額・材料屋は出しません（アプリで送った自分の分の金額は、今までどおり「送ったもの」で見られます）。取り消した注文は出しません。</p>`}`;
+  }
+  function kjGroupsHTML() {
+    const c = st.kj && st.kj[kjCb];
+    if (!c) return "";
+    const q = kjNorm(kjJq), today = md(Date.now());
+    const keep = l => (kjF === "all" || (kjF === "wait" ? kjWait(l) : kjGot(l))) && (!q || kjNorm(l.t).includes(q));
+    let lastDay = "";
+    const html = Object.entries(c.g || {}).sort(([, a], [, b]) => (b.at || 0) - (a.at || 0)).map(([gid, g]) => {
+      const ls = Object.values(g.l || {}).filter(l => l && keep(l));
+      if (!ls.length) return "";
+      const day = g.at ? md(g.at) : "", dayRow = day && day !== lastDay ? `<div class="kj-day">${day === today ? "今日" : day}</div>` : "";
+      lastDay = day;
+      const allGot = Object.values(g.l || {}).every(l => l && (kjGot(l) || l.s === "n"));
+      return dayRow + `
+        <div class="kgrp${allGot ? " got" : ""}" data-kgrp="${esc(kjCb + "/" + gid)}">
+          <div class="kgrp-top"><span class="kgrp-who">${g.who ? esc(g.who) + "さん" : "事務所"}${g.who && g.who === me.name ? '<span class="me">自分</span>' : ""}</span>
+            <span class="kgrp-when">${g.at ? `${md(g.at)} ${hm(g.at)} ${g.how === "nouhin" ? "に入れた" : "にたのんだ"}` : ""}</span></div>
+          <span class="kgrp-how">${esc(KJ_HOW[g.how] || "事務所")}</span>
+          <ul class="kjl">${ls.map(l => { const s = kjState(l); return `
+            <li class="${l.s === "n" ? "dim" : ""}"><span>${kjMark(l.t, kjJq)}</span><span class="q">${esc(fmtQty(l.q))}<small>${esc(l.u || "")}</small></span>${s.pre ? `<span class="st s3">${esc(s.pre)}</span>` : ""}<span class="st ${s.cls}">${esc(s.text)}</span></li>`; }).join("")}</ul>
+        </div>`;
+    }).join("");
+    return html || '<p class="empty">あてはまる品物がありません。</p>';
+  }
+
   /* ---------- 送ったもの ---------- */
   function sentHTML() {
     const list = st.reqs === null ? '<p class="muted">読んでいます…</p>'
@@ -549,10 +718,11 @@ export function startGenbaApp(main, me) {
   const sheetOn = () => { const sh = document.getElementById("sheet"); return !!(sh && !sh.hidden); };
   initNav({
     // 「事務所に送りました」の画面には、もどさない（もう一度送ったように見えないように）
-    snapshot: () => { if (st.tab === "done") return null; return { tab: st.tab, y: window.scrollY, sheet: sheetOn() && st.sheet && st.sheet.kind === "sent" ? { ...st.sheet, py: (document.getElementById("panel") || {}).scrollTop || 0 } : null }; },
+    snapshot: () => { if (st.tab === "done") return null; return { tab: st.tab, y: window.scrollY, kj: st.tab === "kouji" ? kjCb : "", sheet: sheetOn() && st.sheet && st.sheet.kind === "sent" ? { ...st.sheet, py: (document.getElementById("panel") || {}).scrollTop || 0 } : null }; },
     isForm: () => sheetOn() && !!st.sheet && st.sheet.kind === "form",
     restore: x => {
-      if (st.tab !== x.tab) { st.tab = x.tab; askDel = ""; draw(); }
+      const kj = x.tab === "kouji" ? x.kj || "" : kjCb;   // 工事で見る：工事の中身 ⇔ 工事をえらぶ画面（12/9）
+      if (st.tab !== x.tab || kj !== kjCb) { st.tab = x.tab; kjCb = kj; askDel = ""; draw(); }
       if (x.sheet && (st.reqs || []).some(r => r.id === x.sheet.id)) openSent(x.sheet.id); else closeSheet();
       const put = () => { window.scrollTo(0, x.y); const p = document.getElementById("panel"); if (x.sheet && p) p.scrollTop = x.sheet.py || 0; };
       put(); requestAnimationFrame(put);
@@ -561,13 +731,14 @@ export function startGenbaApp(main, me) {
 
   /* ---------- 押したとき ---------- */
   main.addEventListener("click", e => {
-    const t = e.target.closest("[data-gtab],[data-cat],[data-item],[data-fav],[data-sent],[data-cedit],[data-cdel],[data-kibou],[data-basho],[data-contact],[data-csup],#sendBtn,#webBtn");
+    const t = e.target.closest("[data-gtab],[data-cat],[data-item],[data-fav],[data-sent],[data-cedit],[data-cdel],[data-kibou],[data-basho],[data-contact],[data-csup],[data-kouji],[data-kback],[data-kf],[data-kowner],[data-kmore],#sendBtn,#webBtn");
     if (!t || t.disabled) return;
     const d = t.dataset, f = st.cart.form;
     if (d.gtab) {
       // 下のタブ・「‹ 品物をえらぶ にもどる」（11/28）：画面をうつしたら「← 戻る」でもどれる。1つ前がその画面なら、もどる
       const top = navPeek();
       if (t.classList.contains("back") && top && top.tab === d.gtab && !top.sheet && navBack()) return;
+      if (d.gtab === "kouji" && st.tab === "kouji" && kjCb) return kjBack();   // 工事の中身で「工事で見る」を押したら、工事をえらぶ画面へ
       if (d.gtab === st.tab) return;
       navGo(() => {
         st.tab = d.gtab;
@@ -589,6 +760,22 @@ export function startGenbaApp(main, me) {
       if (f) navGo(() => { st.sheet = FORM; openItem(st.catalog, f.key, { vals: f.vals, qty: f.qty, unit: f.unit, note: f.note }, addLine); });
     } else if (d.sent) {
       navGo(() => openSent(d.sent));
+    } else if (d.kouji) {
+      // 工事の中身へ（「← 戻る」で工事をえらぶ画面にもどれる）。品物の名前でさがして見つけた工事は、中でも同じ字でしぼる
+      const cb = d.kouji, j = kjJobs().find(x => x.chuban === cb), q = kjNorm(kjQ);
+      navGo(() => { kjCb = cb; kjF = "all"; kjJq = q && !(j && kjNameHit(j, q)) ? kjQ : ""; draw(); window.scrollTo(0, 0); });
+    } else if ("kback" in d) {
+      kjBack();
+    } else if (d.kf) {
+      kjF = d.kf;
+      draw();
+    } else if ("kowner" in d) {
+      kjOwner = d.kowner;
+      kjMore = false;
+      draw();
+    } else if ("kmore" in d) {
+      kjMore = true;
+      paintKj();
     } else if (d.cedit) {
       const l = st.cart.lines.find(x => x.uid === d.cedit);
       if (l) navGo(() => { st.sheet = FORM; openItem(st.catalog, l.key, l, editLine(l)); });
@@ -633,6 +820,8 @@ export function startGenbaApp(main, me) {
   });
   main.addEventListener("input", e => {
     if (e.target.id === "cMemo") { st.cart.form.memo = e.target.value; saveCart(st.cart); }
+    if (e.target.id === "kjQ") { kjQ = e.target.value; kjMore = false; paintKj(); }   // 工事で見る：さがす（一覧だけかきなおす）
+    if (e.target.id === "kjJq") { kjJq = e.target.value; paintKj(); }
   });
   main.addEventListener("change", e => {
     if (e.target.id === "cDate" && e.target.value) {
@@ -653,8 +842,8 @@ export function startGenbaApp(main, me) {
   onValue(ref(db, "zairyo/master/places"), s => { st.places = s.val() || {}; if (st.tab === "cart" && !st.sending) redraw(); });
   onValue(ref(db, "zairyo/master/suppliers"), s => { st.sups = s.val() || {}; if (st.tab === "cart" && !st.sending) redraw(); });
   // 注番の頭の2文字の会社名（台帳ぜんたいの表 /common/kaisha）
-  onValue(ref(db, "common/kaisha"), s => { st.kaisha = s.val() || {}; if (picker && st.jobs) picker.setJobs(st.jobs); });
-  watchJobs(d => { st.jobs = d; if (picker) picker.setJobs(d); showNippo(); }, ex => showNippo(ex));
+  onValue(ref(db, "common/kaisha"), s => { st.kaisha = s.val() || {}; if (picker && st.jobs) picker.setJobs(st.jobs); if (st.tab === "kouji") kjRedraw(); });
+  watchJobs(d => { st.jobs = d; if (picker) picker.setJobs(d); showNippo(); if (st.tab === "kouji") kjRedraw(); }, ex => showNippo(ex));
   // 自分が送った依頼（ルールで、この問い合わせだけ通す）
   onValue(query(ref(db, "zairyo/requests"), orderByChild("chumonsha"), equalTo(me.name)), s => {
     st.reqs = Object.entries(s.val() || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0));

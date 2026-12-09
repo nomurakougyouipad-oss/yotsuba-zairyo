@@ -1072,3 +1072,29 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-set{display:flex;flex-direction:column;gap:12px}
 .zk-set .block{background:var(--surface)}
 .zk-set .zk-me>p{margin:0}
+
+/* ---------- 現場のスマホ「工事で見る」（12/9 野村さん 案A。js/genba-app.js・見本 docs/mihon/kouji-miru-mihon.html） ---------- */
+.ph-tabs.three{grid-template-columns:1fr 1fr 1fr}
+.jobs button.kj::after{content:"›";position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:24px;color:var(--muted)}
+.jobs button.kj.none{opacity:.6}
+.jobs button .jcount{font-size:12px;color:var(--fg);margin-top:2px;font-weight:700}
+.jobs button .jcount .w{color:var(--amber)}
+.jobs button .jcount .z{color:var(--muted);font-weight:500}
+.jobs button .jhit{font-size:13px;margin-top:4px;background:var(--surface2);border-radius:6px;padding:3px 6px;color:var(--fg);overflow-wrap:anywhere}
+.jobs button .jhit mark,.kjl mark{background:none;color:var(--amber);font-weight:800}
+.kj-head{display:flex;flex-direction:column;gap:2px}
+.kj-head .backlink{align-self:flex-start;border:0;background:none;color:var(--muted);font-weight:700;font-size:15px;min-height:44px;padding:0}
+.kj-day{font-size:12px;font-weight:800;color:var(--muted);margin:6px 0 -6px}
+.kgrp{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--amber-btn);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.kgrp.got{border-top-color:var(--blue)}
+.kgrp-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.kgrp-who{font-weight:800;font-size:16px}
+.kgrp-who .me{display:inline-block;margin-left:6px;font-size:11px;font-weight:800;color:var(--on-amber);background:var(--amber-btn);border-radius:999px;padding:1px 8px;vertical-align:2px}
+.kgrp-when{font-size:12px;color:var(--muted);white-space:nowrap}
+.kgrp-how{font-size:12px;color:var(--muted);margin-top:-6px}
+.kjl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.kjl li{display:grid;grid-template-columns:1fr auto;gap:0 10px;overflow-wrap:anywhere}
+.kjl .q{font-family:var(--f-num);font-weight:600;font-size:16px;white-space:nowrap}
+.kjl .q small{font-family:inherit;font-size:12px;font-weight:700;margin-left:1px}
+.kjl .st{grid-column:1/-1;font-size:13px;font-weight:800}
+.kjl li.dim{opacity:.55}
