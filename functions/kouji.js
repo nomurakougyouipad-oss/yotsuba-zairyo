@@ -57,7 +57,10 @@ function gotByLine(o) {
   };
   if (o.kind === "kakou") for (const list of [o.slips, o.npSlips]) for (const s of Object.values(list || {})) for (const [k, r] of Object.entries((s && s.rows) || {})) {
     const lid = lineOf(k, r);
-    if (lid && r.qty != null) m[lid] = (m[lid] || 0) + num(r.qty);
+    if (lid && r.qty != null) {
+      m[lid] = (m[lid] || 0) + num(r.qty);
+      if (num(s.at) > (at[lid] || 0)) at[lid] = num(s.at);   // 納品書の明細だけでそろった加工品にも、届いた日を出す（紙を入れた時刻。12/12 野村さん ③）
+    }
   }
   for (const g of Object.values(o.got || {})) if (g && ls[g.line]) { m[g.line] = (m[g.line] || 0) + num(g.qty); if (num(g.at) > (at[g.line] || 0)) at[g.line] = num(g.at); }
   return { q: m, at };
