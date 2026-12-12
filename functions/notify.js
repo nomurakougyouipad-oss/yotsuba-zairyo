@@ -349,7 +349,8 @@ export const zairyoNotifyZaikoLow = onValueWritten({ ...OPTS, ref: "/zairyo/zaik
   if (x && x.min != null && Number(x.qty) < Number(x.min)) {
     const os = (await db().ref("zairyo/orders").get()).val() || {};
     pending = Object.values(os).filter(o => o && o.status === "wait")
-      .reduce((t, o) => t + Object.values(o.lines || {}).filter(l => l && l.zk === `${place}/${iid}` && !l.zkDone).reduce((u, l) => u + (Number(l.qty) || 0), 0), 0);
+      .reduce((t, o) => t + Object.entries(o.lines || {}).filter(([, l]) => l && l.zk === `${place}/${iid}` && !l.zkDone && !l.cx)   // 取り消した品物はのぞく・一部届いたら、のこりの数（12/11）
+        .reduce((u, [lid, l]) => u + Math.max(0, (Number(l.qty) || 0) - Object.values(o.got || {}).filter(g => g && g.line === lid).reduce((v, g) => v + (Number(g.qty) || 0), 0)), 0), 0);
   }
   const plan = zaikoLowPlan(x, pending, marked);
   if (plan.clear) await db().ref(`${ZAIKO_LOW}/${key}`).remove();

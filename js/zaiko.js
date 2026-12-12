@@ -147,7 +147,10 @@ export function zkNearText(x, l, pname) {
 }
 /** まだ届いていない在庫用の注文の数（その品物ぶん） */
 export const onOrder = (orders, place, iid) => (orders || []).filter(o => o.status === "wait")
-  .reduce((t, o) => t + Object.values(o.lines || {}).filter(l => l && l.zk === `${place}/${iid}` && !l.zkDone).reduce((u, l) => u + Number(l.qty || 0), 0), 0);
+  .reduce((t, o) => t + Object.entries(o.lines || {}).filter(([, l]) => l && l.zk === `${place}/${iid}` && !l.zkDone && !l.cx)   // 取り消した品物はのぞく・一部届いたら、のこりの数（12/11）
+    .reduce((u, [lid, l]) => u + Math.max(0, Number(l.qty || 0) - gotOf(o, lid)), 0), 0);
+/** 品物ごとの「届いた」の数（got。js/chumon.js。12/11） */
+const gotOf = (o, lid) => Object.values((o && o.got) || {}).filter(g => g && g.line === lid).reduce((t, g) => t + (Number(g.qty) || 0), 0);
 
 /** 先に買った分から q だけ出す（ロットの残りをへらす）→ { lots（あたらしい形）, alloc: [{lot, q, price, chuban}] }。ロットが足りない分（数を直してふえた分など）は lot "" */
 function takeFifo(x, q) {
@@ -283,9 +286,11 @@ export async function zkWatch(orders, all, me) {
   try {
     const by = "自動（届いた）";
     for (const o of orders) {
-      if (o.status !== "arrived" && o.status !== "billed") continue;
+      const whole = o.status === "arrived" || o.status === "billed";
+      if (!whole && o.status !== "wait") continue;
       for (const [lid, l] of Object.entries(o.lines || {})) {
-        if (!l || !l.zk || l.zkDone) continue;
+        if (!l || !l.zk || l.zkDone || l.cx) continue;   // 取り消した品物（12/11）はふやさない
+        if (!whole && !(gotOf(o, lid) >= Number(l.qty))) continue;   // まだの注文でも、品物ごとに「届いた」なら、ふやす（12/11）
         const [place, iid] = String(l.zk).split("/");
         if (!all[place] || !((all[place].items || {})[iid])) continue;
         // 先に「ふやした」の印を立てる（もう立っていたら、ほかのパソコンがふやした）

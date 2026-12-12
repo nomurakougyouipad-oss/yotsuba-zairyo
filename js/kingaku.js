@@ -5,18 +5,32 @@
 // - 11/4（OS26315：取りこんだ納品書の5行を、手でもう一度入れて2回数えた）：もう納品書で入っている品物（done）は、
 //   「納品書で入っています」と出して、金額の計算と明細に入れない（「それでも入れる」で入れられる）。
 //   合計を手で入れて、その品物の分までふくめていたら止める
+// - 12/12（③ 野村さん・事務員さん「丸棒・平板は来たのにメッシュはまだ」）：事務所が品物2つ以上の「まだ」の注文に新しい納品書を入れるとき（pick）は、
+//   品物ごとに「この納品書にのっている」チェックと「届いた数」。チェックした品物だけ「届いた」（数が足りなければ一部届いた）。
+//   のっていない品物は「まだ」のまま。その場で「取り消す」もできる（入れるときにいっしょに書く）。材料屋のアプリ・直すときは今までどおり
 import { esc } from "./common.js";
-import { lineText, ymd } from "./tanomu.js";
-import { toPrice, yen, azkText } from "./chumon.js";
+import { lineText, ymd, fmtQty } from "./tanomu.js";
+import { toPrice, yen, azkText, lineStates, CX_WHY } from "./chumon.js";
 
 const comma = n => (n == null || n === "" ? "" : Number(n).toLocaleString("ja-JP", { maximumFractionDigits: 2 }));
 const round2 = n => Math.round(n * 100) / 100;
 
 /** 欄。o＝注文、slip＝前の納品書（直すとき）、date＝はじめの日付（なければ今日）
  *  done＝もう納品書で入っている品物 {品物id: {text: どの納品書か, amount: その金額}}（事務所の新しい納品書のときだけ） */
-export function slipFormHTML(o, { slip = null, date = "", done = {} } = {}) {
-  const lines = Object.entries(o.lines || {});
+export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = false } = {}) {
+  // 取り消した品物（12/11）は出さない。ただし少しでも届いていた品物と、前の納品書に入っている品物は出す
+  const lines = Object.entries(o.lines || {}).filter(([lid, l]) => !l.cx || (slip && slip.rows && slip.rows[lid]) || Object.values(o.got || {}).some(g => g && g.line === lid));
   const rows = (slip && slip.rows) || {};
+  // pick（12/12）：はじめのチェック。「届いた」を押した品物があれば、その品物（納品書がまだの分）。なければ、まだの品物全部（ほかの納品書で入っている品物はのぞく）
+  const ls = pick ? Object.fromEntries(lineStates(o).map(x => [x.lid, x])) : {};
+  // 一部だけ届いた品物は、のこりの分がこれから納品書で来るので「もう納品書で入っている」にしない
+  if (pick) done = Object.fromEntries(Object.entries(done).filter(([lid]) => !(ls[lid] && ls[lid].st === "p")));
+  const open = pick ? lines.filter(([lid]) => !done[lid] && ls[lid]).map(([lid]) => lid) : [];
+  const byBtn = lid => Object.values(o.got || {}).some(g => g && g.line === lid && !g.sid && !g.ps);
+  let on = new Set(open.filter(lid => ls[lid].st !== "w" && byBtn(lid)));
+  if (!on.size) on = new Set(open.filter(lid => ls[lid].st === "w" || ls[lid].st === "p"));
+  if (!on.size) on = new Set(open);
+  const restOf = x => (x.st === "p" ? Math.max(0, x.want - x.got) : x.want);
   const qp = !slip && lines.some(([, l]) => l.qprice != null);
   // 直すとき：合計が品物の金額の合計とちがえば、手で入れた合計のまま
   const sum = Object.values(rows).reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -27,9 +41,15 @@ export function slipFormHTML(o, { slip = null, date = "", done = {} } = {}) {
       ${Object.keys(done).length ? `<p class="warn">同じ品物が、もう納品書で入っています（${Object.keys(done).length}品）。2回数えないように、その品物は入れません。</p>` : ""}
       <div class="arows">
         <div class="arow head" aria-hidden="true"><span>品物</span><span>Kg</span><span>¥/kg</span><span>単価</span><span>金額</span></div>
-        ${lines.map(([lid, l]) => { const r = rows[lid] || {}, pr = slip ? r.price : l.qprice, dn = done[lid], dis = dn ? " disabled" : "";
-          return `<div class="arow${dn ? " done" : ""}" data-lid="${esc(lid)}" data-qty="${esc(String(l.qty))}"${dn ? ` data-done="1" data-doneamt="${esc(String(dn.amount ?? 0))}"` : ""}>
-          <span class="a-spec">${esc(lineText(l) + azkText(l))}${l.azkQty > 0 ? '<span class="hint a-az">預かりの分は、いつもの納品書と同じ書き方で入れてください（0円なら 0）</span>' : ""}
+        ${lines.map(([lid, l]) => { const r = rows[lid] || {}, pr = slip ? r.price : l.qprice, dn = done[lid], x = ls[lid], pk = !!(pick && x), off = pk && !dn && !on.has(lid), dis = dn || off ? " disabled" : "";
+          const u = esc(l.unit || ""), rest = pk ? restOf(x) : 0, wt = pk && (x.st === "w" || x.st === "p");
+          // pick：チェック（この納品書にのっている）・届いた数・のっていないときの「取り消す」「品名・数を直す」（12/12）
+          const pkHTML = !pk ? "" : `<label class="a-ck"><input type="checkbox" data-s="on"${!dn && on.has(lid) ? " checked" : ""}${dn ? " disabled" : ""} aria-label="${esc(l.spec)} はこの納品書にのっている"><span>${esc(lineText(l) + azkText(l))}</span></label>
+            <span class="a-qty"><span>届いた数</span><input class="inp num sm" data-s="qty" inputmode="decimal" value="${esc(fmtQty(rest))}" aria-label="${esc(l.spec)} の届いた数"${dis}><span>${u}</span>${x.st === "p" ? `<span class="hint">（前に ${esc(fmtQty(x.got))}${u} 届いている）</span>` : x.st === "a" ? '<span class="hint">（もう「届いた」）</span>' : ""}</span>
+            ${wt ? `<span class="a-offnote">この納品書にない → まだのまま<button type="button" class="linkbtn" data-acx>${x.st === "p" ? "のこりを取り消す" : "取り消す"}</button><button type="button" class="linkbtn" data-oedit>品名・数を直す</button></span>
+            <span class="a-cxbox">${x.st === "p" ? "のこりを取り消す" : "取り消す"}：<select class="inp sm" data-s="cxwhy" aria-label="取り消すわけ">${Object.entries(CX_WHY).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button type="button" class="linkbtn muted" data-acxno>やめる</button></span>` : ""}`;
+          return `<div class="arow${dn ? " done" : ""}${pk ? " pk" : ""}${off ? " off" : ""}" data-lid="${esc(lid)}" data-qty="${esc(String(l.qty))}"${dn ? ` data-done="1" data-doneamt="${esc(String(dn.amount ?? 0))}"` : ""}${pk ? ` data-pick="1" data-st="${x.st}" data-rest="${esc(String(rest))}"` : ""}>
+          <span class="a-spec">${pk ? pkHTML : esc(lineText(l) + azkText(l))}${l.azkQty > 0 ? '<span class="hint a-az">預かりの分は、いつもの納品書と同じ書き方で入れてください（0円なら 0）</span>' : ""}
             ${dn ? `<span class="hint warn a-done">納品書で入っています（${esc(dn.text)}）<button type="button" class="linkbtn" data-undone>それでも入れる</button></span>` : ""}</span>
           <label class="a-cell"><span class="a-lab">Kg</span><input class="inp num" data-s="kg" inputmode="decimal" placeholder="Kg" aria-label="${esc(l.spec)} の重さ（Kg）" value="${esc(r.kg == null ? "" : String(r.kg))}"${dis}></label>
           <label class="a-cell"><span class="a-lab">¥/kg</span><input class="inp num" data-s="perKg" inputmode="decimal" placeholder="¥/kg" aria-label="${esc(l.spec)} の kg あたりの値段" value="${esc(comma(r.perKg))}"${dis}></label>
@@ -51,8 +71,8 @@ export function slipFormHTML(o, { slip = null, date = "", done = {} } = {}) {
 export function calcSlipForm(box, changed) {
   let sum = 0, any = false;
   box.querySelectorAll(".arow[data-lid]").forEach(r => {
-    const q = Number(r.dataset.qty) || 0, g = a => r.querySelector(`[data-s="${a}"]`);
-    if (r.dataset.done) { g("amount").textContent = ""; return; }   // もう納品書で入っている品物（11/4）
+    const g = a => r.querySelector(`[data-s="${a}"]`), qi = g("qty"), q = qi ? toPrice(qi.value) || 0 : Number(r.dataset.qty) || 0;   // 数は「届いた数」の欄（12/12。あれば）
+    if (r.dataset.done || r.classList.contains("off")) { g("amount").textContent = ""; return; }   // もう納品書で入っている品物（11/4）・この納品書にない品物（12/12）
     const kg = toPrice(g("kg").value), pk = toPrice(g("perKg").value);
     let amount = null;
     if (kg != null && pk != null) {
@@ -73,13 +93,35 @@ export function calcSlipForm(box, changed) {
 /** 入れたら計算する（はじめにも1回。見積の単価・前の納品書の値で金額を出しておく） */
 export function wireSlipForm(box, onInput) {
   calcSlipForm(box);
-  box.addEventListener("click", e => {   // 「それでも入れる」：もう納品書で入っている品物も入れる（べつに届いた分など。11/4）
+  const setOn = (r, on) => {   // チェック（この納品書にのっている）を入れる・外す（12/12）
+    r.classList.toggle("off", !on);
+    r.querySelectorAll('input:not([data-s="on"])').forEach(i => { i.disabled = !on; });
+    if (on) { delete r.dataset.cx; r.classList.remove("cxp"); }
+  };
+  box.addEventListener("change", e => {
+    const ck = e.target.closest('[data-s="on"]');
+    if (!ck) return;
+    setOn(ck.closest(".arow"), ck.checked);
+    calcSlipForm(box);
+    if (onInput) onInput();
+  });
+  box.addEventListener("click", e => {
+    const cx = e.target.closest("[data-acx],[data-acxno]");   // のっていない品物を、その場で取り消す・やめる（12/12。入れるときにいっしょに書く）
+    if (cx) {
+      const r = cx.closest(".arow");
+      if ("acx" in cx.dataset) { r.dataset.cx = "1"; r.classList.add("cxp"); } else { delete r.dataset.cx; r.classList.remove("cxp"); }
+      if (onInput) onInput();
+      return;
+    }
+    // 「それでも入れる」：もう納品書で入っている品物も入れる（べつに届いた分など。11/4）
     const b = e.target.closest("[data-undone]");
     if (!b) return;
     const r = b.closest(".arow");
     delete r.dataset.done;
     r.classList.remove("done");
     r.querySelectorAll("input").forEach(i => { i.disabled = false; });
+    const ck = r.querySelector('[data-s="on"]');
+    if (ck) { ck.checked = true; setOn(r, true); }
     b.closest(".a-done").remove();
     calcSlipForm(box);
     if (onInput) onInput();
@@ -92,15 +134,24 @@ export function wireSlipForm(box, onInput) {
   });
 }
 
-/** 欄から納品書を読む → { slip: {no, date, amount, rows} } か { err, focus } */
+/** 欄から納品書を読む → { slip: {no, date, amount, rows} } か { err, focus }
+ *  pick の欄（12/12）は、{ slip, lines: { 品物id: 届いた数 }（チェックした品物）, cancel: { 品物id: 取り消すわけ } } */
 export function readSlipForm(box, o) {
-  const rows = {};
-  let doneAmt = 0;
+  const rows = {}, pick = !!box.querySelector(".arow[data-pick]"), lines = {}, cancel = {};
+  let doneAmt = 0, picks = 0;
   for (const r of box.querySelectorAll(".arow[data-lid]")) {
     const l = (o.lines || {})[r.dataset.lid];
     if (!l) continue;
     if (r.dataset.done) { doneAmt += Number(r.dataset.doneamt) || 0; continue; }   // もう納品書で入っている品物（11/4）
     const g = a => r.querySelector(`[data-s="${a}"]`), x = {};
+    let q = Number(l.qty);
+    if (r.dataset.pick) {   // この納品書にのっている品物と、届いた数（12/12）
+      picks++;
+      if (r.classList.contains("off")) { if (r.dataset.cx) cancel[r.dataset.lid] = g("cxwhy").value; continue; }
+      q = toPrice(g("qty").value);
+      if (q == null || !(q > 0)) return { err: "届いた数を入れてください（0より大きい数）", focus: g("qty") };
+      lines[r.dataset.lid] = q;
+    }
     for (const k of ["kg", "perKg", "price"]) {
       const s = g(k).value.trim();
       if (!s) continue;
@@ -110,8 +161,9 @@ export function readSlipForm(box, o) {
     }
     const at = g("amount").textContent.trim();
     if (!at) continue;   // 金額が出ていない品物は、明細に入れない（Kg だけ、など）
-    rows[r.dataset.lid] = { spec: l.spec + (l.note ? " " + l.note : ""), qty: Number(l.qty), unit: l.unit, ...x, amount: toPrice(at) };
+    rows[r.dataset.lid] = { spec: l.spec + (l.note ? " " + l.note : ""), qty: q, unit: l.unit, ...x, amount: toPrice(at) };
   }
+  if (pick && picks && !Object.keys(lines).length) return { err: "この納品書にのっている品物にチェックしてください（のっていない品物は、チェックを外すと「まだ」のまま）", focus: box.querySelector('.arow[data-pick] [data-s="on"]:not(:disabled)') || box.querySelector('[data-s="total"]') };
   const tEl = box.querySelector('[data-s="total"]'), total = toPrice(tEl.value);
   if (total == null) return { err: "合計（税抜）を入れてください（品物ごとの単価を入れると、自動で出ます）", focus: tEl };
   const sum = Object.values(rows).reduce((t, x) => t + (Number(x.amount) || 0), 0);
@@ -120,7 +172,21 @@ export function readSlipForm(box, o) {
     if (!Object.keys(rows).length) return { err: "もう納品書で入っている品物があるので、合計だけでは入れられません。入れる品物の単価を入れてください（のこりの品物だけの合計になります）", focus: tEl };
   }
   const date = box.querySelector('[data-s="date"]').value;
-  return { slip: { no: box.querySelector('[data-s="no"]').value.trim().slice(0, 40), date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ymd(0), amount: Math.round(total), rows } };
+  const slip = { no: box.querySelector('[data-s="no"]').value.trim().slice(0, 40), date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ymd(0), amount: Math.round(total), rows };
+  return pick ? { slip, lines, cancel } : { slip };
+}
+
+/** pick の欄の、ボタンに出す短い字（「2品が届いた・1品はまだ」「全部届いた（3品）」。pick でなければ ""）（12/12） */
+export function pickText(box) {
+  const rs = [...box.querySelectorAll(".arow[data-pick]")].filter(r => !r.dataset.done);
+  const on = rs.filter(r => !r.classList.contains("off"));
+  if (!on.length) return "";
+  const wait = r => r.dataset.st === "w" || r.dataset.st === "p";
+  const cx = rs.filter(r => r.classList.contains("off") && r.dataset.cx).length;
+  const off = rs.filter(r => r.classList.contains("off") && !r.dataset.cx && wait(r)).length;
+  const part = on.filter(r => { const q = toPrice(r.querySelector('[data-s="qty"]').value); return wait(r) && q != null && q < Number(r.dataset.rest); }).length;
+  if (!off && !cx && !part) return `${rs.some(r => r.dataset.st === "a" || r.dataset.st === "p") ? "のこりが全部届いた" : "全部届いた"}（${on.length}品）`;
+  return `${on.length}品が届いた${part ? `（うち${part}品は一部）` : ""}${off ? `・${off}品はまだ` : ""}${cx ? `・${cx}品は取り消し` : ""}`;
 }
 
 /** 明細の1行の文（見せるとき）：「SS400 …　×4枚　120kg × 100円/kg　@3,000　12,000円」 */

@@ -16,7 +16,7 @@ import { errorText } from "./touroku.js";
 import { watchJobs } from "./nippo.js";
 import { jobPicker } from "./kouji.js";
 import { normCatalog, openItem, buildSpec, dropHidden, lineText, loadCart, saveCart, newForm, fmtQty, ymd, kibouText } from "./tanomu.js";
-import { yen, linePrice, priceText, reqMoney, deliverPlan } from "./chumon.js";
+import { yen, linePrice, priceText, reqMoney, deliverPlan, lineStates, waitText } from "./chumon.js";
 import { attachHTML, fillPhotos, deletePhoto, openWebSearch } from "./shashin.js";
 import { initNav, go as navGo, back as navBack, peek as navPeek } from "./modoru.js";
 
@@ -47,7 +47,8 @@ function progress(r, os = []) {
     const pls = [...new Set(arrived.map(o => o.basho || r.basho || ""))];
     return { step: 3, label: `届いた（${(pls.length === 1 ? pls[0] : r.basho) || "届け先"}）${all.some(l => l && l.stock && Number(l.stock.qty) > 0) ? `・在庫の分は${zkPlace(all.find(l => l && l.stock && Number(l.stock.qty) > 0))}に取りに来てください` : ""}`, orderedAt, arrivedAt: Math.max(...arrived.map(o => o.arrivedAt || 0)) };
   }
-  const label = r.status !== "ordered" ? "一部を注文した" : arrived.length ? "一部が届いた" : "事務所が注文した";
+  const some = act.some(o => o.status === "wait" && lineStates(o).some(x => x.st === "a" || x.st === "p"));   // 品物ごとに一部届いた（12/11）
+  const label = r.status !== "ordered" ? "一部を注文した" : arrived.length || some ? "一部が届いた" : "事務所が注文した";
   // 材料屋がアプリで受けた注文は「○日に届く予定」（2回目・2-3）。いくつもあるときは、いちばんおそい日
   const plans = act.filter(o => deliverPlan(o)).map(o => o.deliverDate).sort();
   return { step: 2, label: `${label}（${names}）${plans.length ? `・${kibouText(plans[plans.length - 1])} 届く予定` : ""}`, orderedAt };
@@ -57,7 +58,8 @@ const ZK_PLACES = { p1: "松前工場", p2: "伊予工場", p3: "東方工場" }
 const zkPlace = l => ZK_PLACES[(l && l.stock && l.stock.place) || "p2"] || "工場";
 const zkPickup = l => `工場の在庫から出します（${zkPlace(l)}に取りに来てください）`;
 /* ---------- 工事で見る（12/9）：写しの品物のようす ----------
-   s：c＝事務所で確認中・w＝注文した・p＝一部届いた（加工品）・a＝届いた・z＝工場の在庫から（全部）・n＝事務所：注文しない
+   s：c＝事務所で確認中・w＝注文した・p＝一部届いた・a＝届いた・z＝工場の在庫から（全部）・n＝事務所：注文しない・x＝事務所が取り消した（12/11）
+   wl＝まだのわけ（納期おくれ 12/18ごろ。オレンジの札）・cxr＝一部届いて、のこりは取り消し
    zq・zp＝工場の在庫から出した数と工場（のこりは s のようす）。functions/kouji.js と同じ */
 const KJ_HOW = { app: "アプリで", tel: "電話・LINE で", kakou: "加工品（事務所）", nouhin: "納品書から（事務所）", mitsumori: "見積から（事務所）", mekki: "めっき（事務所）" };
 const kjWait = l => l.s === "c" || l.s === "w" || l.s === "p";
@@ -65,14 +67,15 @@ const kjGot = l => l.s === "a" || l.s === "z";
 function kjState(l) {
   const u = l.u || "", want = Number(l.q) - (Number(l.zq) || 0);
   const b = l.s === "c" ? { cls: "s1", text: "事務所で確認中（まだ注文していない）" }
-    : l.s === "w" ? { cls: "s2", text: `注文した・まだ届いていない${kjDay(l.plan) ? `（${kjDay(l.plan)} 届く予定）` : ""}` }
-    : l.s === "p" ? { cls: "s2", text: `一部届いた（${fmtQty(l.gq)}${u}／${fmtQty(want)}${u}）` }
-    : l.s === "a" ? { cls: "s3", text: `届いた${l.d ? " " + md(l.d) : ""}${l.p ? `（${l.p}）` : ""}` }
+    : l.s === "w" ? { cls: "s2", text: `注文した・まだ届いていない${kjDay(l.plan) ? `（${kjDay(l.plan)} 届く予定）` : ""}`, tag: l.wl || "" }
+    : l.s === "p" ? { cls: "s2", text: `一部届いた（${fmtQty(l.gq)}${u}／${fmtQty(want)}${u}）`, tag: l.wl || "" }
+    : l.s === "a" ? { cls: "s3", text: `届いた${l.d ? " " + md(l.d) : ""}${l.p ? `（${l.p}）` : ""}${l.cxr ? `・${fmtQty(l.gq)}${u}だけ（のこりは事務所が取り消し）` : ""}` }
     : l.s === "z" ? { cls: "s3", text: `工場の在庫から出します（${l.zp || "工場"}に取りに来てください）` }
     : l.s === "n" ? { cls: "s0", text: "事務所：注文しない" }
+    : l.s === "x" ? { cls: "s0", text: "事務所：取り消し" }
     : { cls: "s1", text: "" };
   // 一部だけ工場の在庫から：2行に分ける（上＝在庫の分、下＝のこりのようす）
-  if (l.zq && l.s !== "z") return { cls: b.cls, text: `のこり ${fmtQty(want)}${u}：${b.text}`, pre: `在庫から ${fmtQty(l.zq)}${u}：${l.zp || "工場"}に取りに来てください` };
+  if (l.zq && l.s !== "z") return { cls: b.cls, text: `のこり ${fmtQty(want)}${u}：${b.text}`, tag: b.tag, pre: `在庫から ${fmtQty(l.zq)}${u}：${l.zp || "工場"}に取りに来てください` };
   return b;
 }
 /** 届く予定の日 YYYY-MM-DD → m/d */
@@ -88,19 +91,24 @@ function kjMark(text, q) {
   return i < 0 ? esc(t) : esc(t.slice(0, i)) + "<mark>" + esc(t.slice(i, i + w.length)) + "</mark>" + esc(t.slice(i + w.length));
 }
 
-/** 品物ごとのようす */
-function lineStatus(l, os, r) {
+/** 品物ごとのようす（lid＝品物の番号。注文の品物も同じ番号） */
+function lineStatus(l, os, r, lid) {
   if (l.skip) return { cls: "s0", text: `事務所：注文しない${l.skip.why ? `（${l.skip.why}）` : ""}` };   // 11/10
   const zs = l.stock && Number(l.stock.qty) > 0 ? l.stock : null;
   if (zs && Number(zs.qty) >= Number(l.qty)) return { cls: "s3", text: zkPickup(l) };
   if (zs) {   // 一部だけ在庫から：在庫の分と、のこりの注文のようす
-    const b = lineStatus({ ...l, stock: null, qty: Number(l.qty) - Number(zs.qty) }, os, r);
+    const b = lineStatus({ ...l, stock: null, qty: Number(l.qty) - Number(zs.qty) }, os, r, lid);
     return { cls: b.cls, text: `在庫から ${fmtQty(zs.qty)}${l.unit}（${zkPlace(l)}に取りに来てください）・のこり ${fmtQty(Number(l.qty) - Number(zs.qty))}${l.unit}：${b.text}` };
   }
   const o = l.orderId && os.find(x => x.id === l.orderId && x.status !== "cancelled");
   if (!o) return { cls: "s1", text: "事務所で確認中" };
-  if (o.status === "arrived" || o.status === "billed") return { cls: "s3", text: `届いた（${o.basho || r.basho || "届け先"}）` };   // 注文の届け先（事務所が変えたら、その届け先。11/27）
-  return { cls: "s2", text: `注文ずみ（${o.supplierName}）・${deliverPlan(o) ? `${deliverPlan(o)} に届く予定` : "まだ届いていない"}` };
+  // 品物ごとの「届いた／まだ／取り消し」（12/11）
+  const x = lid ? lineStates(o).find(y => y.lid === lid) : null, ol = x ? x.l : null;
+  if (x && x.st === "x") return { cls: "s0", text: "事務所：取り消し" };
+  if (o.status === "arrived" || o.status === "billed" || (x && x.st === "a")) return { cls: "s3", text: `届いた（${o.basho || r.basho || "届け先"}）${x && x.cxRest ? `・${fmtQty(x.got)}${ol.unit}だけ（のこりは事務所が取り消し）` : ""}` };   // 注文の届け先（事務所が変えたら、その届け先。11/27）
+  const wl = waitText(ol);
+  if (x && x.st === "p") return { cls: "s2", text: `注文ずみ（${o.supplierName}）・一部届いた（${fmtQty(x.got)}${ol.unit}／${fmtQty(x.want)}${ol.unit}）${wl ? "・" + wl : ""}` };
+  return { cls: "s2", text: `注文ずみ（${o.supplierName}）・${deliverPlan(o) ? `${deliverPlan(o)} に届く予定` : "まだ届いていない"}${wl ? "・" + wl : ""}` };
 }
 
 export function startGenbaApp(main, me) {
@@ -537,14 +545,14 @@ export function startGenbaApp(main, me) {
       if (!ls.length) return "";
       const day = g.at ? md(g.at) : "", dayRow = day && day !== lastDay ? `<div class="kj-day">${day === today ? "今日" : day}</div>` : "";
       lastDay = day;
-      const allGot = Object.values(g.l || {}).every(l => l && (kjGot(l) || l.s === "n"));
+      const allGot = Object.values(g.l || {}).every(l => l && (kjGot(l) || l.s === "n" || l.s === "x"));
       return dayRow + `
         <div class="kgrp${allGot ? " got" : ""}" data-kgrp="${esc(kjCb + "/" + gid)}">
           <div class="kgrp-top"><span class="kgrp-who">${g.who ? esc(g.who) + "さん" : "事務所"}${g.who && g.who === me.name ? '<span class="me">自分</span>' : ""}</span>
             <span class="kgrp-when">${g.at ? `${md(g.at)} ${hm(g.at)} ${g.how === "nouhin" ? "に入れた" : "にたのんだ"}` : ""}</span></div>
           <span class="kgrp-how">${esc(KJ_HOW[g.how] || "事務所")}</span>
           <ul class="kjl">${ls.map(l => { const s = kjState(l); return `
-            <li class="${l.s === "n" ? "dim" : ""}"><span>${kjMark(l.t, kjJq)}</span><span class="q">${esc(fmtQty(l.q))}<small>${esc(l.u || "")}</small></span>${s.pre ? `<span class="st s3">${esc(s.pre)}</span>` : ""}<span class="st ${s.cls}">${esc(s.text)}</span></li>`; }).join("")}</ul>
+            <li class="${l.s === "n" ? "dim" : l.s === "x" ? "dim cx" : ""}"><span class="kt">${kjMark(l.t, kjJq)}</span><span class="q">${esc(fmtQty(l.q))}<small>${esc(l.u || "")}</small></span>${s.pre ? `<span class="st s3">${esc(s.pre)}</span>` : ""}<span class="st ${s.cls}">${esc(s.text)}${s.tag ? ` <span class="late-tag">${esc(s.tag)}</span>` : ""}</span></li>`; }).join("")}</ul>
         </div>`;
     }).join("");
     return html || '<p class="empty">あてはまる品物がありません。</p>';
@@ -607,7 +615,7 @@ export function startGenbaApp(main, me) {
         ${Object.keys(r.log || {}).length ? `<div class="block"><h3>事務所の記録</h3><ul class="loglist">${Object.values(r.log).filter(Boolean).sort((a, b) => (a.at || 0) - (b.at || 0)).map(x => `<li><span class="num">${x.at ? `${md(x.at)} ${hm(x.at)}` : ""}</span> ${esc(x.what || "")}</li>`).join("")}</ul></div>` : ""}
         <div class="block"><h3>品物</h3>
           <ul class="slines">${Object.entries(r.lines || {}).map(([lid, l]) => {
-            const s = lineStatus(l, os, r), lp = linePrice(l, lid, os);
+            const s = lineStatus(l, os, r, lid), lp = linePrice(l, lid, os);
             return `<li><span>${esc(lineText(l))}</span>${isCancelled(r) ? "" : `<span class="st ${s.cls}">${esc(s.text)}</span>`}${lp ? `<span class="lp">${esc(priceText(lp))}</span>` : ""}</li>`;
           }).join("")}</ul>
         </div>

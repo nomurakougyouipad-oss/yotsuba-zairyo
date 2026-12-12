@@ -23,7 +23,7 @@ export async function useAzukari(d, id) {
   const o = (await d.ref(`zairyo/orders/${id}`).get()).val();
   if (!o || !o.supplier) return;
   for (const [lid, l] of Object.entries(o.lines || {})) {
-    if (!l || !l.azk || !(Number(l.azkQty) > 0) || l.azkDone) continue;
+    if (!l || !l.azk || !(Number(l.azkQty) > 0) || l.azkDone || l.cx) continue;   // 事務所が取り消した品物（12/11）は、へらさない
     // 先に「へらした」の印を立てる（もう立っていたら、ほかの動きがへらしたので何もしない）
     const claim = await d.ref(`zairyo/orders/${id}/lines/${lid}/azkDone`).transaction(v => (v ? undefined : true));
     if (!claim.committed) continue;

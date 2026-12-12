@@ -11,7 +11,7 @@ import { db, auth } from "./firebase.js";
 import { $, esc, zenkana, toast, runChecks, openSheet, closeSheet, keepPlace } from "./common.js";
 import { errorText } from "./touroku.js";
 import { normCatalog, lineText, fmtQty, kibouText, ymd } from "./tanomu.js";
-import { orderText, sendUrl, sendLabel, draftOrder, placeOrder, cancelOrder, ST, isLate, markArrived, markSent, isAppSup, appSentFields, sendToApp, supStateText, deliverPlan, backToWait, yen, toPrice, cost, slipsOf, addSlip, removeSlip, fixSupSlip, markBilled, backToArrived, billSlips, shimeOf, shimeText, billMonth, billPeriod, azkText, orderPdf, pdfLine, npSlipsOf, npDupOf, deliveredRows, notInOrder, checksOrd, sameThing, removeNpSlip, setRowOrd, lineDone, isLineOrder, LINE_NOTE, slipScans, isReturnSlip, hasReturn, isKakou, partOf, gotList, markGot, coveredBy, withOf, unWith, linesShort, FREE_PLACE, freePlace } from "./chumon.js";
+import { orderText, sendUrl, sendLabel, draftOrder, placeOrder, cancelOrder, ST, isLate, markArrived, markSent, isAppSup, appSentFields, sendToApp, supStateText, deliverPlan, backToWait, yen, toPrice, cost, slipsOf, addSlip, removeSlip, fixSupSlip, markBilled, backToArrived, billSlips, shimeOf, shimeText, billMonth, billPeriod, azkText, orderPdf, pdfLine, npSlipsOf, npDupOf, deliveredRows, notInOrder, checksOrd, sameThing, removeNpSlip, setRowOrd, lineDone, isLineOrder, LINE_NOTE, slipScans, isReturnSlip, hasReturn, isKakou, partOf, gotList, markGot, lineStates, lineCount, cancelLine, uncancelLine, unGotLine, setLineWait, CX_WHY, WAIT_WHY, waitText, WDAY_MAX, WMEMO_MAX, PAPER_KIND, perLine, coveredBy, withOf, unWith, linesShort, FREE_PLACE, freePlace } from "./chumon.js";
 import { renderSettings } from "./settei.js";
 import { photosHTML, fillPhotos, attachHTML, linkLabel, shopOf, pageLink, SHOPS } from "./shashin.js";
 import { openLineOrder } from "./line-chumon.js";
@@ -21,7 +21,7 @@ import { printFax, faxHTML } from "./fax.js";
 import { htmlToPdf, pdfName, downloadBlob, loadPdfLibs } from "./pdf.js";
 import { fileBlockHTML, wireFiles, filesOf, downloadFiles } from "./fairu.js";
 import { openKakouOrder } from "./kakou.js";
-import { slipFormHTML, wireSlipForm, readSlipForm } from "./kingaku.js";
+import { slipFormHTML, wireSlipForm, readSlipForm, pickText } from "./kingaku.js";
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
@@ -199,6 +199,8 @@ export function startOfficeApp(main, me) {
     openOrderId: "",   // いま中身を出している注文
     sheet: null,   // いま右に出している画面 { kind: "req"|"order"|"quote"|"bulk"|"form", id }（「← 戻る」でもどすため。11/28）
     gotAsk: "",   // 加工品の「届いた」で「全部か何個か」をえらんでいる注文（11/19）
+    todoAsk: "",   // 品物が2つ以上の注文で「何が届きましたか？」を出している注文（12/11）
+    lineAsk: "",   // 品物ごとの「取り消し」「ひとことメモ」を出している所 "注文/品物/cx|memo"（12/11）
     mOpen: new Set(),   // 開いている「▼ 明細を見る」（かきなおしても開いたまま。11/4）
     kojiOpen: {},   // 工事ごとの「届いた品物」を開いたか {注番: true/false}（11/4）
     settingsOpen: false,
@@ -226,6 +228,7 @@ export function startOfficeApp(main, me) {
       <section class="after" aria-labelledby="afterTitle">
         <h2 id="afterTitle">届いたあと</h2>
         <button type="button" class="btn" id="impBtn">納品書の取りこみ<small>スキャン・PDF・表から金額を入れる</small></button>
+        <button type="button" class="btn" id="handBtn">納品書を手で入れる<small>スキャンのない納品書（合計だけでもよい）</small></button>
         <button type="button" class="btn" id="billBtn">請求書の取りこみ（まとめて請求）<small>月の請求書を AI で読んで、納品書と合わせます</small></button>
       </section>
       <div class="toolbar">
@@ -430,27 +433,35 @@ export function startOfficeApp(main, me) {
   /* 注文のカード（試作の cardHTML と同じ） */
   function orderCard(o) {
     const s = ST[o.status] || ST.wait, late = isLate(o, ymd(0)), cx = o.status === "cancelled", unsent = isUnsent(o), nr = noReply(o);
-    const pt = isKakou(o) && o.status === "wait" ? partOf(o) : null, part = !!(pt && pt.any && !pt.done);   // 加工品の一部届いた（11/19）
+    const pt = isKakou(o) && o.status === "wait" ? partOf(o) : null;   // 加工品の一部届いた（11/19）
+    const lc = o.status === "wait" && !unsent ? lineCount(o) : null, part = pt ? !!(pt.any && !pt.done) : !!(lc && lc.part);   // 品物ごと（12/11）
+    const sts = cx ? [] : lineStates(o), nx = sts.filter(x => x.st === "x").length;
+    const itemsHTML = (cx ? Object.values(o.lines || {}).map(l => esc(lineText(l) + azkText(l)))
+      : sts.map(x => x.st === "x" ? `<span class="cxl">${esc(lineText(x.l) + azkText(x.l))}</span>（取り消し）` : esc(lineText(x.l) + azkText(x.l)) + (part && x.st === "a" ? "　✔" : ""))).join("\n");
+    const lateRest = lc ? lc.rest.filter(x => waitText(x.l)) : [];
+    const madaHTML = lc && !pt && (part || lateRest.length) ? `<p class="card-mada">${part ? "<b>まだ：</b>" + lc.rest.map(x => esc(shortSpec(x.l.spec)) + (waitText(x.l) ? " " + lateTag(x.l) : "")).join("・") : lateRest.map(x => lateTag(x.l)).join(" ")}</p>` : "";
     return `
       <article class="ocard${cx ? " cx" : ""}${unsent ? " unsent" : ""}${nr ? " mark-late" : part ? " mark-part" : ""}" tabindex="0" data-open="${esc(o.id)}" style="--c:${s.color}">
-        ${nr ? '<span class="bigmark">返事なし</span>' : part ? `<span class="bigmark">一部届いた ${pt.got}/${pt.want}</span>` : ""}
+        ${nr ? '<span class="bigmark">返事なし</span>' : part ? `<span class="bigmark">一部届いた${pt ? ` ${pt.got}/${pt.want}` : lc.a ? ` ${lc.a}/${lc.n}` : ""}</span>` : ""}
         <div class="card-head"><span class="sup">${esc(o.supplierName)}${kindTag(o)}</span>
           ${nr ? "" : `<span class="ochip${o.status === "wait" ? " solid" : o.status === "arrived" ? " blue" : ""}">${unsent ? "まだ送っていない" : s.chip}</span>`}</div>
         <div class="kouji"><span class="chuban">${esc(o.chuban)}</span><span class="kenmei">${esc(zenkana(o.kenmei))}</span></div>
-        <div class="items">${esc(Object.values(o.lines || {}).map(l => lineText(l) + azkText(l)).join("\n"))}</div>
+        <div class="items">${itemsHTML}</div>
         <dl class="meta">
           <div><dt>希望日</dt><dd${late ? ' class="late"' : ""}>${esc(kibouText(o.kibou))}${late ? "（すぎています）" : ""}</dd></div>
           <div><dt>届け先</dt><dd>${esc(o.basho || "—")}</dd></div>
           <div><dt>注文者</dt><dd>${esc(o.chumonsha || "—")}</dd>${o.tantou ? `<dt class="tan">担当</dt><dd>${esc(o.tantou)}</dd>` : ""}</div>
           <div><dt>${o.kind === "nouhin" ? "入れた" : "注文した"}</dt><dd>${md(o.orderedAt)}</dd></div>
           ${deliverPlan(o) ? `<div><dt>届く予定</dt><dd>${esc(deliverPlan(o))}</dd></div>` : ""}
-          ${part ? `<div><dt>届いた</dt><dd>${pt.want}中 ${pt.got}（のこり ${Math.max(0, pt.want - pt.got)}）</dd></div>` : ""}
+          ${part && pt ? `<div><dt>届いた</dt><dd>${pt.want}中 ${pt.got}（のこり ${Math.max(0, pt.want - pt.got)}）</dd></div>` : ""}
+          ${nx ? `<div><dt>取り消し</dt><dd>${nx}品</dd></div>` : ""}
           ${nr ? `<div><dt>アプリに送った</dt><dd>${md(o.supSentAt)} ${hm(o.supSentAt)}</dd></div>` : ""}
         </dl>
         ${nr ? '<p class="hint warn nr-note">材料屋がまだ受けていません。電話して、たしかめてください。</p>' : ""}
+        ${madaHTML}
         <div class="card-foot">${amtHTML(o)}
           ${unsent ? (isAppSup(st.sups && st.sups[o.supplier]) ? '<span class="hint warn">開いて「アプリに送る」</span>' : '<span class="hint warn">開いて「メールで送る」→ 送信したら「送った」</span>')
-            : o.status === "wait" ? `<button type="button" class="btn primary" data-next="${esc(o.id)}">届いた</button>`
+            : o.status === "wait" ? `<button type="button" class="btn primary" data-next="${esc(o.id)}">${!pt && lc && lc.rest.length > 1 ? "届いた…" : "届いた"}</button>`
             : o.status === "arrived" ? `<button type="button" class="btn" data-bill="${esc(o.id)}">請求が来た</button>` : ""}</div>
       </article>`;
   }
@@ -1125,9 +1136,11 @@ export function startOfficeApp(main, me) {
   function slipBlockHTML(o) {
     const sl = slipsOf(o);
     // 欄は js/kingaku.js（材料屋のアプリと同じ。Kg・¥/kg つき。2-4）
+    // 品物2つ以上の「まだ」の注文（加工品のぞく）は、この納品書にのっている品物にチェック・届いた数（12/12 ③）
+    const pick = o.status === "wait" && !isKakou(o) && Object.values(o.lines || {}).filter(l => l && !l.cx).length >= 2;
     const form = `
-      ${o.status === "wait" ? '<p class="hint">入れると「届いた」になります。</p>' : ""}
-      ${slipFormHTML(o, { done: doneOf(o) })}
+      ${pick ? '<p class="hint"><b>この納品書にのっている品物にチェック</b>。チェックした品物が「届いた」になります。のっていない品物は、チェックを外すと「まだ」のまま。数が足りないときは「届いた数」を直します。</p>' : o.status === "wait" ? '<p class="hint">入れると「届いた」になります。</p>' : ""}
+      ${slipFormHTML(o, { done: doneOf(o), pick })}
       <div class="row"><button type="button" class="btn primary" data-slipsave>納品書の金額を入れる</button></div>`;
     const dayText = s => s.slice(5).replace("-", "/").replace(/^0/, "");   // 2026-10-20 → 10/20
     return `
@@ -1234,6 +1247,76 @@ export function startOfficeApp(main, me) {
     return `<div class="mtbl-wrap"><table class="mtbl">${head}<tbody>${rows.map(tr).join("")}</tbody>${foot}</table></div>`;
   }
   /** アプリで頼んだ品物が、納品書で届いたか（「届いた 11/2」。11/4）：同じ番号の行か、品名に同じ言葉がある行 */
+  /* ---------- 品物ごとの「届いた／まだ／取り消し」（12/11 野村さん・事務員さん。見本 docs/mihon/nouhin-hinmono-mihon.html） ----------
+     - 品物ごとに、届いた（青の ✔）・まだ（オレンジ）・一部届いた・取り消し（灰色）。品物が2つ以上の注文だけ「届いた」「取り消し」「品名・数を直す」のボタン
+     - まだの品物には「ひとことメモ」（納期おくれ・入荷待ち・メーカー取り寄せ＋いつごろ。現場の「工事で見る」にも出す）と、事務所だけのメモ
+     - 品物が2つ以上の注文の「届いた…」は「何が届きましたか？」（はじめは全部にチェック）。品物が1つの注文は、今までどおり1回押すだけ */
+  const dayMD = d => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : "");
+  const shortSpec = s => (String(s || "").length > 18 ? String(s).slice(0, 18) + "…" : String(s || ""));
+  const lateTag = l => (waitText(l) ? `<span class="late-tag">${esc(waitText(l))}</span>` : "");
+  /** 品物の1行（x＝lineStates の1つ。multi＝品物が2つ以上。nLive＝取り消していない品物の数） */
+  function lineRowHTML(o, x, multi, dr, nLive) {
+    const { lid, l } = x, wait = o.status === "wait", kk = isKakou(o);
+    const ask = st.lineAsk.startsWith(`${o.id}/${lid}/`) ? st.lineAsk.slice(`${o.id}/${lid}/`.length) : "";
+    const ic = x.st === "a" ? '<span class="ic a" aria-label="届いた">✔</span>' : x.st === "x" ? '<span class="ic hcx" aria-label="取り消し">×</span>' : `<span class="ic w" aria-label="${x.st === "p" ? "一部届いた" : "まだ"}">…</span>`;
+    const u = esc(l.unit || "");
+    let sx = "";
+    if (x.st === "x") sx = `<div class="sx hcx">取り消し：${esc(CX_WHY[l.cx] || "")}${l.cxAt || l.cxBy ? `（${l.cxAt ? md(l.cxAt) + " " : ""}${esc(l.cxBy || "")}）` : ""}${wait || o.status === "arrived" ? `<button type="button" class="linkbtn muted" data-luncx="${esc(lid)}">もどす</button>` : ""}</div>`;
+    else if (x.st === "a") sx = multi || x.cxRest || x.paper ? `<div class="sx a">届いた${x.day ? " " + dayMD(x.day) : x.at ? " " + md(x.at) : ""}${x.cxRest ? `（${esc(fmtQty(x.got))}${u}・のこりは取り消し）` : x.paper ? `（${esc(x.paper)}）` : ""}${multi && !kk && (wait || o.status === "arrived") && !x.cxRest ? `<button type="button" class="linkbtn muted" data-lunget="${esc(lid)}">まだにもどす</button>` : ""}</div>` : "";
+    else if (x.st === "p") sx = `<div class="sx w">一部届いた（${esc(fmtQty(x.got))}${u}／${esc(fmtQty(x.want))}${u}）${lateTag(l)}</div>`;
+    else sx = multi || waitText(l) ? `<div class="sx w">まだ届いていない${lateTag(l)}</div>` : "";
+    if ((x.st === "w" || x.st === "p") && l.wmemo) sx += `<div class="sx memo">メモ（事務所だけ）：${esc(l.wmemo)}</div>`;
+    let box = "";
+    if (ask === "cx" && wait && x.st !== "a" && x.st !== "x") box = `<div class="hbox red"><b class="q">${x.st === "p" ? "のこりを取り消しますか？" : "この品物を取り消しますか？"}</b>
+        <div class="pick">${Object.entries(CX_WHY).map(([k, v], i) => `<button type="button" data-lpick="${k}" aria-pressed="${i === 0}">${v}</button>`).join("")}</div>
+        <p class="hint">材料屋に注文したあとなら、材料屋にも取り消しを伝えてください。取り消した品物は、現場の「工事で見る」で灰色の「取り消し」になります。</p>
+        <div class="row"><button type="button" class="btn danger" data-lcxgo="${esc(lid)}">${x.st === "p" ? "のこりを取り消す" : "この品物を取り消す"}</button><button type="button" class="linkbtn muted" data-lno>やめる</button></div></div>`;
+    if (ask === "memo" && wait && x.st !== "a" && x.st !== "x") box = `<div class="hbox"><b class="q">ひとことメモ（まだのわけ）</b>
+        <div class="pick">${[...Object.entries(WAIT_WHY), ["", "なし"]].map(([k, v]) => `<button type="button" data-lpick="${k}" aria-pressed="${(l.wt || "") === k}">${v}</button>`).join("")}</div>
+        <div class="row"><span>いつごろ届く？</span><input class="inp sm" data-lwday maxlength="${WDAY_MAX}" value="${esc(l.wday || "")}" placeholder="例 12/18ごろ" aria-label="いつごろ届く"><span class="hint">（分からなければ空けておく）</span></div>
+        <input class="inp" data-lwmemo maxlength="${WMEMO_MAX}" value="${esc(l.wmemo || "")}" placeholder="事務所だけのメモ（例：材料屋の田中さんに確認中）" aria-label="事務所だけのメモ">
+        <p class="hint">ボタンのことばと「いつごろ」は、現場の「工事で見る」にも出ます。下の欄に書いた字は、事務所の画面だけに出ます。</p>
+        <div class="row"><button type="button" class="btn primary" data-lmemogo="${esc(lid)}">メモを入れる</button><button type="button" class="linkbtn muted" data-lno>やめる</button></div></div>`;
+    const open = wait && (x.st === "w" || x.st === "p") && !box && !isUnsent(o);
+    const memoBtn = `<button type="button" class="${multi ? "btn" : "linkbtn"}" data-lmemo="${esc(lid)}">${waitText(l) || l.wmemo ? "メモを直す" : "ひとことメモ"}</button>`;
+    const acts = !open ? "" : multi ? `<div class="acts"><button type="button" class="btn" data-lgot="${esc(lid)}">届いた</button>
+        <button type="button" class="btn" ${nLive > 1 ? `data-lcxask="${esc(lid)}"` : `data-ocancel="${esc(o.id)}"`}>${x.st === "p" ? "のこりを取り消し" : "取り消し"}</button>${memoBtn}<button type="button" class="linkbtn" data-oedit>品名・数を直す</button></div>`
+      : `<div class="acts">${memoBtn}</div>`;
+    const az = oAzHTML(o, lid, l);
+    return `<li class="hs-${x.st}">${ic}<span class="sp">${esc(l.spec + (l.note ? " " + l.note : "") + azkText(l))}${kk ? kakouTag(o, lid) : multi ? "" : gotTag(o, dr, lid, l)}</span><span class="qy">${esc(fmtQty(l.qty))}<small>${u}</small></span>${sx}${acts}${box}${az ? `<div class="hn-az">${az}</div>` : ""}</li>`;
+  }
+  /** いっしょに来た紙（送り状・手配連絡表）の番号の欄（12/12 ②）。番号を入れなければ、今までどおり */
+  const ppHTML = () => `<div class="pp-box" data-ppbox><span class="pp-lab">いっしょに来た紙の番号<small>（なくてもよい）</small></span>
+        <div class="pp-in"><div class="pick">${Object.entries(PAPER_KIND).map(([k, v], i) => `<button type="button" data-lpick="${k}" aria-pressed="${i === 0}">${v}</button>`).join("")}</div>
+          <input class="inp sm" data-ppno maxlength="40" autocomplete="off" placeholder="伝票番号（例 21490）" aria-label="送り状・手配連絡表の伝票番号"></div>
+        <span class="hint">あとで同じ番号の納品書を取りこむと、この注文に自動で入ります。</span></div>`;
+  /** 品物が1つのときは、たたんでおく（ふだんは1回押すだけ） */
+  const ppMoreHTML = () => `<details class="pp-more"><summary>送り状・手配連絡表の番号も入れる</summary>${ppHTML()}</details>`;
+  /** 欄に入れた番号 → { no, paper } か null */
+  const readPP = box => {
+    const b = box && box.querySelector("[data-ppbox]"), no = b ? b.querySelector("[data-ppno]").value.trim() : "";
+    if (!no) return null;
+    const k = b.querySelector('[data-lpick][aria-pressed="true"]');
+    return { no, paper: k ? k.dataset.lpick : "okuri" };
+  };
+  const ppText = pp => (pp ? `。${PAPER_KIND[pp.paper] || "伝票"} No.${pp.no} をのこしました` : "");
+  /** 品物が2つ以上の注文の「つぎにやること」：○/○ 届いた・「届いた…」か「何が届きましたか？」 */
+  function todoActHTML(o, lc) {
+    const bar = lc.a || lc.rest.some(x => x.st === "p") ? `<div class="prog">${lc.a ? `${lc.a}/${lc.n} 届いた` : "一部届いた"}<span class="bar"><i style="width:${Math.round(lc.a / Math.max(1, lc.n) * 100)}%"></i></span></div>` : "";
+    if (lc.rest.length === 1) { const x = lc.rest[0]; return `${bar}<div data-ppwrap><button type="button" class="btn primary big" data-lgot="${esc(x.lid)}">届いた（のこりの ${esc(shortSpec(x.l.spec))}）</button>${ppMoreHTML()}</div>`; }
+    if (st.todoAsk !== o.id) return `${bar}<button type="button" class="btn primary big" data-todo="${esc(o.id)}">届いた…</button>`;
+    return `${bar}<div class="dlg" data-tdbox data-had="${lc.a}"><h4>何が届きましたか？</h4>
+        <p class="hint">届いた品物にチェック（はじめは全部）。チェックを外した品物は「まだ」のまま残ります。</p>
+        <div>${lc.rest.map(x => { const r = x.want - x.got; return `<label class="ck"><input type="checkbox" data-tdck="${esc(x.lid)}" checked><span class="sp">${esc(x.l.spec + (x.l.note ? " " + x.l.note : ""))}</span><span class="qy">${esc(fmtQty(r))}${esc(x.l.unit || "")}</span>${x.st === "p" ? `<span class="hn-sub">${esc(fmtQty(x.got))}${esc(x.l.unit || "")} は届いている・のこり</span>` : ""}</label>
+          <div class="tdq" hidden><span>届いた数</span><input class="inp" data-tdq="${esc(x.lid)}" inputmode="decimal" value="${esc(fmtQty(r))}" aria-label="${esc(x.l.spec)} の届いた数"><span>${esc(x.l.unit || "")}</span></div>`; }).join("")}</div>
+        <p class="hint">数が足りないときは：<button type="button" class="linkbtn" data-tdqty>数を入れる（何本か届いた）</button></p>
+        ${ppHTML()}
+        <div class="row"><button type="button" class="btn primary big" data-tdgo>${tdLabel(lc.rest.length, lc.rest.length, lc.a)}</button><button type="button" class="linkbtn muted" data-tdno>やめる</button></div>
+        <p class="err" data-tderr></p></div>`;
+  }
+  /** 「何が届きましたか？」のボタンの字（k＝チェックした数・all＝まだの品物の数・had＝もう届いた品物の数） */
+  const tdLabel = (k, all, had) => (!k ? "届いた品物にチェックしてください" : k < all ? `${k}品が届いた（${all - k}品はまだ）で入れる` : had ? `のこりの${k}品が届いた（全部そろう）で入れる` : `全部届いた（${k}品）で入れる`);
+
   /* ---------- 加工品が何回かに分けて届く（11/19 事務員さん。まず加工品だけ） ---------- */
   /** 品物の届いた数の札（12個中 5個） */
   function kakouTag(o, lid) {
@@ -1281,7 +1364,8 @@ export function startOfficeApp(main, me) {
     const s = ST[o.status] || ST.wait, late = isLate(o, ymd(0)), cx = o.status === "cancelled";
     const dr = deliveredRows(o);   // 納品書で届いた品物（11/4）
     const osup = st.sups && st.sups[o.supplier], unsent = isUnsent(o), net = !!osup && osup.send === "net";
-    const steps = [["注文した", o.orderedAt, true], ["届いた", o.arrivedAt, o.status === "arrived" || o.status === "billed"], ["請求が来た", o.billedAt, o.status === "billed"]];
+    const multi = Object.keys(o.lines || {}).length > 1, lc = lineCount(o), lpart = !isKakou(o) && lc.part;   // 品物ごと（12/11）
+    const steps = [["注文した", o.orderedAt, true], ["届いた", o.arrivedAt, o.status === "arrived" || o.status === "billed", lpart && lc.a ? `${lc.a}/${lc.n}` : lpart ? "一部" : ""], ["請求が来た", o.billedAt, o.status === "billed"]];
     if (officeKind(o)) steps.splice(0, 1, ["入れた", o.orderedAt, true], ["送った", o.sentAt, !o.unsent]);   // 加工品・見積から（10/15）
     // 材料屋に送るところ（ネットで買う材料屋は、お店のページ）。まだ送っていない注文は、上の「つぎにやること」に出す
     const sendArea = net ? `
@@ -1311,8 +1395,8 @@ export function startOfficeApp(main, me) {
       act = `<div class="block act" style="--c:${s.color}"><h3>つぎにやること</h3>
           ${app && o.supState === "sent" ? (noReply(o) ? '<p class="warn">材料屋のアプリで、まだ受けていません（送った日のつぎの日になりました。土日はのぞく）。電話して、たしかめてください。</p>' : '<p class="hint">材料屋のアプリで、まだ受けていません。</p>') : ""}
           ${deliverPlan(o) ? `<p>材料屋が受けました：<b>${esc(deliverPlan(o))}</b> に届ける予定です。</p>` : ""}
-          <p>材料は届きましたか？<br><span class="hint">${app ? "材料屋がアプリで「届けました」を押すと、自動で「届いた」になります。" : ""}納品書が来ていれば、下の「納品書の金額」で入れると「届いた」になります。</span></p>
-          ${isKakou(o) ? kakouActHTML(o) : `<button type="button" class="btn primary big" data-arrive="${esc(o.id)}">届いた（金額はあとで）</button>`}</div>`;
+          <p>${multi && lc.a ? "のこりの品物は届きましたか？" : "材料は届きましたか？"}<br><span class="hint">${app ? "材料屋がアプリで「届けました」を押すと、自動で「届いた」になります。" : ""}納品書が来ていれば、下の「納品書の金額」で入れると${perLine(o) ? "、のっている品物が" : ""}「届いた」になります。</span></p>
+          ${isKakou(o) ? kakouActHTML(o) : multi ? todoActHTML(o, lc) : `<div data-ppwrap><button type="button" class="btn primary big" data-arrive="${esc(o.id)}">届いた（金額はあとで）</button>${lc.rest.length === 1 ? ppMoreHTML() : ""}</div>`}</div>`;
     } else if (o.status === "arrived") {
       act = `<div class="block act" style="--c:${s.color}"><h3>つぎにやること</h3>
           <p>請求書は来ましたか？</p>
@@ -1332,17 +1416,18 @@ export function startOfficeApp(main, me) {
     return `
       <div class="pw" id="orderWrap">
         <div class="panel-head"><div>
-          <span class="ochip${o.status === "wait" ? " solid" : o.status === "arrived" ? " blue" : ""}">${unsent ? "まだ送っていない" : s.chip}</span>${kindTag(o)}
+          <span class="ochip${o.status === "wait" ? " solid" : o.status === "arrived" ? " blue" : ""}">${unsent ? "まだ送っていない" : lpart ? "一部届いた" : s.chip}</span>${kindTag(o)}
           <h2 id="panelTitle" class="mt6">${esc(o.supplierName)}</h2>
           <div class="kouji"><span class="chuban">${esc(o.chuban)}</span><span class="kenmei">${esc(zenkana(o.kenmei))}</span></div>
         </div><button type="button" class="x" data-close aria-label="閉じる">×</button></div>
-        ${cx ? "" : `<div class="block"><ol class="steps" style="--c:${s.color}">${steps.map(([l, d, done]) => `<li class="${done ? "done" : ""}">${l}<span class="d">${done && d ? md(d) : ""}</span></li>`).join("")}</ol></div>`}
+        ${cx ? "" : `<div class="block"><ol class="steps" style="--c:${s.color}">${steps.map(([l, d, done, tx]) => `<li class="${done ? "done" : ""}">${l}<span class="d">${tx || (done && d ? md(d) : "")}</span></li>`).join("")}</ol></div>`}
         ${act}
         ${cx ? "" : notBoxHTML(o, dr)}
         ${cx ? "" : slipBlockHTML(o)}
-        <div class="block"><h3>品名・数量</h3>
+        <div class="block"><h3>${!cx && (multi || lc.x) ? `品物ごとのようす（${lc.a ? `${lc.a}/${lc.n} 届いた` : lc.part ? "一部届いた" : "まだ"}${lc.x ? `・取り消し ${lc.x}` : ""}）` : "品名・数量"}</h3>
           ${dr.length && !cx ? `<p class="subh">${o.kind === "nouhin" ? "注文の品物（納品書から作った注文）" : "アプリで頼んだ品物"}</p>` : ""}
-          <ul class="g-lines">${Object.entries(o.lines || {}).map(([lid, l]) => `<li>${esc(lineText(l) + azkText(l))}${cx ? "" : isKakou(o) ? kakouTag(o, lid) : gotTag(o, dr, lid, l)}${oAzHTML(o, lid, l)}</li>`).join("")}</ul>
+          ${cx ? `<ul class="g-lines">${Object.entries(o.lines || {}).map(([lid, l]) => `<li>${esc(lineText(l) + azkText(l))}${oAzHTML(o, lid, l)}</li>`).join("")}</ul>`
+            : `<ul class="hnl">${lineStates(o).map(x => lineRowHTML(o, x, multi, dr, lc.n)).join("")}</ul>`}
           ${!cx && isKakou(o) ? gotListHTML(o) : ""}
           ${dr.length && !cx ? deliveredHTML(o, dr) : ""}
           ${cx ? "" : `<div class="row"><button type="button" class="btn" data-oedit>注文を直す</button></div>`}</div>
@@ -1447,9 +1532,23 @@ export function startOfficeApp(main, me) {
       // ファイル（注文書・図面）をつける・出す・消す（10/15。js/fairu.js）
       wireFiles(w, () => (st.orders || []).find(x => x.id === id), me, { onErr: ex => toast(errorText(ex)), redraw: () => openOrder(id, true) });
       // 納品書の金額の欄（js/kingaku.js）：入れたら計算。入れかけの欄は、データが変わっても、かきなおさない（data-dirty）
-      w.querySelectorAll("[data-slipform]").forEach(box => wireSlipForm(box, () => { box.dataset.dirty = "1"; }));
+      // 品物をえらぶ欄（12/12）は、ボタンの字に「2品が届いた・1品はまだ」を出す（押す前に分かる）
+      w.querySelectorAll("[data-slipform]").forEach(box => {
+        const btn = box.closest("#slipFormBox") && w.querySelector("#slipFormBox [data-slipsave]");
+        const label = () => { if (!btn) return; const t = pickText(box); btn.textContent = t ? `納品書の金額を入れる（${t}）` : "納品書の金額を入れる"; };
+        wireSlipForm(box, () => { box.dataset.dirty = "1"; label(); });
+        label();
+      });
       // 「この一文を入れる」（LINE・電話の注文。11/5）：はじめはチェックなし（11/11 事務員さん）。チェックすると、メール・FAX・PDF に「先ほどご連絡した分の注文書です。」を入れる（注文に lineNote）
       w.addEventListener("change", e => {
+        if ("tdck" in e.target.dataset) {   // 「何が届きましたか？」のボタンの字（12/11）
+          const box = e.target.closest("[data-tdbox]"), cks = [...box.querySelectorAll("[data-tdck]")], k = cks.filter(c => c.checked).length;
+          const go = box.querySelector("[data-tdgo]");
+          go.textContent = tdLabel(k, cks.length, Number(box.dataset.had) || 0);
+          e.target.closest(".ck").classList.toggle("off", !e.target.checked);
+          box.querySelector("[data-tderr]").textContent = "";
+          return;
+        }
         if (!("lnote" in e.target.dataset)) return;
         const on = e.target.checked;
         update(ref(db, `zairyo/orders/${id}`), { lineNote: on ? true : null })
@@ -1473,11 +1572,63 @@ export function startOfficeApp(main, me) {
   }
 
   async function onOrderClick(e, w) {
-    const t = e.target.closest("[data-gotask],[data-gotall],[data-gotgo],[data-gotno],[data-oaz],[data-oazsave],[data-oazoff],[data-oazno],[data-oquote],[data-oedit],[data-arrive],[data-osent],[data-oapp],[data-back],[data-ocopy],[data-osend],[data-ocancel],[data-ocyes],[data-ocno],[data-slipsave],[data-slipdel],[data-npdel],[data-ord],[data-slipmore],[data-slipfix],[data-slipfixsave],[data-slipfixno],[data-billgo],[data-unbill],[data-unwith],[data-chuban]");
+    const t = e.target.closest("[data-todo],[data-tdgo],[data-tdno],[data-tdqty],[data-lgot],[data-lunget],[data-luncx],[data-lcxask],[data-lcxgo],[data-lmemo],[data-lmemogo],[data-lno],[data-lpick],[data-gotask],[data-gotall],[data-gotgo],[data-gotno],[data-oaz],[data-oazsave],[data-oazoff],[data-oazno],[data-oquote],[data-oedit],[data-arrive],[data-osent],[data-oapp],[data-back],[data-ocopy],[data-osend],[data-ocancel],[data-ocyes],[data-ocno],[data-slipsave],[data-slipdel],[data-npdel],[data-ord],[data-slipmore],[data-slipfix],[data-slipfixsave],[data-slipfixno],[data-billgo],[data-unbill],[data-unwith],[data-chuban]");
     if (!t || t.disabled) return;
     const d = t.dataset, o = (st.orders || []).find(x => x.id === st.openOrderId);
     if (!o) return;
     if (d.chuban) return copyChuban(d.chuban);   // ネットで買う（10/15）
+    // 品物ごと（12/11）
+    if ("lpick" in d) { t.closest(".pick").querySelectorAll("[data-lpick]").forEach(b => b.setAttribute("aria-pressed", String(b === t))); return; }
+    if (d.todo) { st.todoAsk = o.id; st.lineAsk = ""; return openOrder(o.id, true); }
+    if ("tdno" in d) { st.todoAsk = ""; return openOrder(o.id, true); }
+    if ("tdqty" in d) { w.querySelectorAll("[data-tdbox] .tdq").forEach(x => { x.hidden = false; }); t.closest("p").hidden = true; const f = w.querySelector("[data-tdq]"); if (f) f.focus(); return; }
+    if ("tdgo" in d) {
+      const box = w.querySelector("[data-tdbox]"), qmode = !!box.querySelector(".tdq:not([hidden])"), rest = lineCount(o).rest, er = box.querySelector("[data-tderr]");
+      const entries = [];
+      for (const c of box.querySelectorAll("[data-tdck]")) {
+        if (!c.checked) continue;
+        const x = rest.find(y => y.lid === c.dataset.tdck);
+        if (!x) continue;
+        const q = qmode ? toPrice((box.querySelector(`[data-tdq="${CSS.escape(x.lid)}"]`) || {}).value) : x.want - x.got;
+        if (!(q > 0)) { er.textContent = `「${shortSpec(x.l.spec)}」の届いた数を入れてください`; return; }
+        entries.push({ line: x.lid, qty: q });
+      }
+      if (!entries.length) { er.textContent = "届いた品物にチェックしてください"; return; }
+      t.disabled = true;
+      let r;
+      const pp = readPP(box);
+      try { r = await markGot(o, entries, me, pp); } catch (ex) { t.disabled = false; throw ex; }
+      st.todoAsk = "";
+      toast((r.done ? "全部そろいました。「届いた」にしました" : `${entries.length}品を「届いた」にしました（のこりは「まだ」のまま）`) + ppText(pp));
+      return openOrder(o.id, true);
+    }
+    if (d.lgot) {
+      const x = lineCount(o).rest.find(y => y.lid === d.lgot);
+      if (!x) return;
+      t.disabled = true;
+      let r;
+      const pp = readPP(t.closest("[data-ppwrap]"));
+      try { r = await markGot(o, [{ line: x.lid, qty: x.want - x.got }], me, pp); } catch (ex) { t.disabled = false; throw ex; }
+      st.todoAsk = "";
+      toast((r.done ? "全部そろいました。「届いた」にしました" : `「${shortSpec(x.l.spec)}」を「届いた」にしました`) + ppText(pp));
+      return openOrder(o.id, true);
+    }
+    if (d.lcxask || d.lmemo) { st.lineAsk = `${o.id}/${d.lcxask || d.lmemo}/${d.lcxask ? "cx" : "memo"}`; st.todoAsk = ""; openOrder(o.id, true); const f = document.querySelector("#orderWrap .hbox"); if (f) f.scrollIntoView({ block: "nearest" }); return; }
+    if ("lno" in d) { st.lineAsk = ""; return openOrder(o.id, true); }
+    if (d.lcxgo || d.lmemogo || d.lunget || d.luncx) {
+      const box = t.closest(".hbox"), pk = box && box.querySelector('[data-lpick][aria-pressed="true"]'), why = pk ? pk.dataset.lpick : "";
+      const lid = d.lcxgo || d.lmemogo || d.lunget || d.luncx, l = (o.lines || {})[lid];
+      if (!l) return;
+      t.disabled = true;
+      try {
+        if (d.lcxgo) { const r = await cancelLine(o, lid, why || "nai", me); toast(r.done ? "取り消しました。のこりは全部届いているので「届いた」にしました" : `「${shortSpec(l.spec)}」を取り消しました`); }
+        else if (d.lmemogo) { await setLineWait(o, lid, { wt: why, wday: box.querySelector("[data-lwday]").value, wmemo: box.querySelector("[data-lwmemo]").value }, me); toast("メモを入れました"); }
+        else if (d.lunget) { await unGotLine(o, lid, me); toast(`「${shortSpec(l.spec)}」を「まだ」にもどしました`); }
+        else { await uncancelLine(o, lid, me); toast(`「${shortSpec(l.spec)}」の取り消しをもどしました（まだ）`); }
+      } catch (ex) { t.disabled = false; throw ex; }
+      st.lineAsk = "";
+      return openOrder(o.id, true);
+    }
     // 加工品の「届いた」（11/19）：全部か何個か
     if (d.gotask) { st.gotAsk = o.id; return openOrder(o.id, true); }
     if ("gotno" in d) { st.gotAsk = ""; return openOrder(o.id, true); }
@@ -1502,12 +1653,14 @@ export function startOfficeApp(main, me) {
       const old = t.textContent;
       t.disabled = true;
       t.textContent = label;
-      try { await fn(); } catch (ex) { t.disabled = false; t.textContent = old; throw ex; }
+      let res;
+      try { res = await fn(); } catch (ex) { t.disabled = false; t.textContent = old; throw ex; }
       // しまい終わったら、欄にカーソルが残っていても（Safari など）・入れかけの印があっても、中身をかきなおす
       w.querySelectorAll("[data-dirty]").forEach(x => { delete x.dataset.dirty; });
       const a = document.activeElement;
       if (a && w.contains(a)) a.blur();
       refreshPanel();
+      return res;   // しまったときの返り値（12/12：納品書の「届いた」にしたか）
     };
     if (d.oaz || "oazno" in d) {   // 預かりから（11/2）：数の欄を出す・しまう
       st.oazEdit = d.oaz ? o.id + "/" + d.oaz : "";
@@ -1542,8 +1695,9 @@ export function startOfficeApp(main, me) {
       await busy("しまっています…", () => markSent(o, me));
       toast("「送った」にしました（材料がまだ届いていない）");
     } else if (d.arrive) {
-      await busy("しまっています…", () => markArrived(o, me));
-      toast("「届いた」にしました。納品書の金額は、あとで入れられます");
+      const pp = readPP(t.closest("[data-ppwrap]")), x = pp && lineCount(o).rest.length === 1 ? lineCount(o).rest[0] : null;   // 番号を入れたら、品物の「届いた」の記録に番号をのこす（12/12 ②）
+      await busy("しまっています…", () => (x ? markGot(o, [{ line: x.lid, qty: x.want - x.got }], me, pp) : markArrived(o, me)));
+      toast(`「届いた」にしました${x ? ppText(pp) : ""}。納品書の金額は、あとで入れられます`);
     } else if (d.back) {
       await busy("もどしています…", () => backToWait(o));
       toast("「材料がまだ届いていない」にもどしました");
@@ -1556,9 +1710,9 @@ export function startOfficeApp(main, me) {
     } else if ("slipsave" in d) {
       const box = w.querySelector("#slipFormBox [data-slipform]"), r = readSlipForm(box, o);
       if (r.err) { box.querySelector('[data-s="err"]').textContent = r.err; r.focus.focus(); return; }
-      const was = o.status;
-      await busy("しまっています…", () => addSlip(o, r.slip, me));
-      toast("納品書の金額を入れました" + (was === "wait" ? "（「届いた」にしました）" : ""));
+      const was = o.status, ncx = Object.keys(r.cancel || {}).length;
+      const res = await busy("しまっています…", () => addSlip(o, r.slip, me, { lines: r.lines || null, cancel: r.cancel || null }));   // チェックした品物だけ「届いた」（12/12）
+      toast("納品書の金額を入れました" + (was !== "wait" ? "" : res && res.arrived ? `（${ncx ? `${ncx}品を取り消して、` : ""}「届いた」にしました）` : r.lines ? `（のっている品物を「届いた」にしました${ncx ? `・${ncx}品を取り消しました` : ""}。のこりは「まだ」のまま）` : "（「届いた」にしました）"));
     } else if (d.slipfix) {   // 材料屋が入れた納品書を直す（2-4。持ち主 4A）
       st.slipFix = `${o.id}/${d.slipfix}`;
       openOrder(o.id, true);
@@ -1632,7 +1786,7 @@ export function startOfficeApp(main, me) {
   /** その材料屋の「請求まだ」：納品書ごと（slips）と、納品書がない注文（bare）。key＝"注文/納品書"（納品書がない注文は "注文/-"） */
   function unbilledOf(sid) {
     const d = shimeOf((st.sups || {})[sid]), slips = [], bare = [];
-    for (const o of (st.orders || []).filter(x => x.status === "arrived" && x.supplier === sid)) {
+    for (const o of (st.orders || []).filter(x => (x.status === "arrived" || (x.status === "wait" && slipsOf(x).length)) && x.supplier === sid)) {   // 一部だけ届いた注文（まだ・納品書あり）の納品書も（12/11）
       const all = slipsOf(o);
       if (!all.length) { if (!o.withSlip) bare.push({ key: `${o.id}/-`, o }); continue; }   // ほかの注文の納品書にまとめて入っている注文（11/25）は、その納品書といっしょ
       for (const [k, s] of all) if (!s.inv) slips.push({ key: `${o.id}/${k}`, o, sid: k, s, month: billMonth(s.date, d) });
@@ -1732,7 +1886,7 @@ export function startOfficeApp(main, me) {
   /** その材料屋の、もう請求ずみの納品書（注文が請求ずみ＝「請求が来た」・まとめて請求、と、納品書ごとに請求ずみ）。形は unbilledOf と同じ */
   function billedOf(sid) {
     const slips = [], bare = [];
-    for (const o of (st.orders || []).filter(x => x.supplier === sid && (x.status === "billed" || x.status === "arrived"))) {
+    for (const o of (st.orders || []).filter(x => x.supplier === sid && (x.status === "billed" || x.status === "arrived" || x.status === "wait"))) {
       const all = slipsOf(o);
       if (!all.length) { if (o.status === "billed") bare.push({ key: `${o.id}/-`, o }); continue; }
       for (const [k, s] of all) if (o.status === "billed" || s.inv) slips.push({ key: `${o.id}/${k}`, o, sid: k, s, month: "" });
@@ -1804,7 +1958,7 @@ export function startOfficeApp(main, me) {
   }
 
   function bulkHTML() {
-    const arrived = (st.orders || []).filter(o => o.status === "arrived");
+    const arrived = (st.orders || []).filter(o => o.status === "arrived" || (o.status === "wait" && slipsOf(o).some(([, s]) => !s.inv)));   // 一部だけ届いた注文も（12/11）
     const supIds = [...new Set(arrived.map(o => o.supplier))].sort((a, b) => supName(a).localeCompare(supName(b), "ja"));
     const u = bulk.sup ? unbilledOf(bulk.sup) : null, ms = u ? monthsOf(u) : [];
     const rows = u ? u.slips.filter(x => x.month === bulk.month || bulk.extra.has(x.key)) : [];
@@ -2065,7 +2219,7 @@ export function startOfficeApp(main, me) {
   main.addEventListener("click", e => {
     // カードの中の「取り消し」のたしかめの所（理由の欄など）は、押してもカードを開かない
     if (e.target.closest(".rcx-box") && !e.target.closest("[data-rcxyes],[data-rcxno],[data-rrsyes]")) return;
-    const t = e.target.closest("[data-rcx],[data-rcxyes],[data-rcxno],[data-rcxseen],[data-rrs],[data-rrsyes],[data-newbox],[data-mitsubox],[data-filter],[data-src],[data-view],[data-next],[data-bill],[data-kouji],[data-reqopen],[data-req],[data-open],[data-quote],[data-zkbox],#billBtn,#lineBtn,#kakouBtn,#mitsuBtn,#impBtn,#azBtn,#zkBtn,#setBtn,#setBack,#clearQ");
+    const t = e.target.closest("[data-rcx],[data-rcxyes],[data-rcxno],[data-rcxseen],[data-rrs],[data-rrsyes],[data-newbox],[data-mitsubox],[data-filter],[data-src],[data-view],[data-next],[data-bill],[data-kouji],[data-reqopen],[data-req],[data-open],[data-quote],[data-zkbox],#billBtn,#lineBtn,#kakouBtn,#mitsuBtn,#impBtn,#handBtn,#azBtn,#zkBtn,#setBtn,#setBack,#clearQ");
     if (!t || t.disabled) return;
     const d = t.dataset;
     if (d.rcx || d.rrs || "rcxno" in d) {
@@ -2094,7 +2248,14 @@ export function startOfficeApp(main, me) {
       const o = (st.orders || []).find(x => x.id === d.next);
       if (!o) return;
       if (isKakou(o)) { st.gotAsk = o.id; navGo(() => openOrder(o.id)); return; }   // 加工品は「全部か何個か」をえらぶ（11/19）
+      const lc = lineCount(o);
+      if (Object.keys(o.lines || {}).length > 1 && lc.rest.length > 1) { st.todoAsk = o.id; st.lineAsk = ""; navGo(() => openOrder(o.id)); return; }   // 品物が2つ以上：何が届いたか（12/11）
       t.disabled = true;
+      if (Object.keys(o.lines || {}).length > 1 && lc.rest.length === 1) {   // のこり1品
+        const x = lc.rest[0];
+        markGot(o, [{ line: x.lid, qty: x.want - x.got }], me).then(r => toast(r.done ? "全部そろいました。「届いた」にしました" : "届いた数を入れました"), ex => { t.disabled = false; toast(errorText(ex)); });
+        return;
+      }
       markArrived(o, me).then(() => toast("「届いた」にしました。納品書の金額は、あとで入れられます"), ex => { t.disabled = false; toast(errorText(ex)); });
     }
     else if (d.bill) navGo(() => openOrder(d.bill, false, "#amtS"));
@@ -2106,6 +2267,7 @@ export function startOfficeApp(main, me) {
     else if (t.id === "mitsuBtn") navGo(() => openMitsuForm(null));   // 見積依頼を作る（10/15）
     else if (t.id === "billBtn") navGo(() => { bulk.done = ""; bulk.after = null; openBulk(); });
     else if (t.id === "impBtn") navGo(() => { st.sheet = { kind: "form" }; openImport({ sups: st.sups, getOrders: () => st.orders, me }); });
+    else if (t.id === "handBtn") navGo(() => { st.sheet = { kind: "form" }; openImport({ sups: st.sups, getOrders: () => st.orders, me, hand: true }); });   // 納品書を手で入れる（12/12 ④）
     else if (t.id === "kakouBtn") {   // 加工品の注文（図面つき）（10/15）
       navGo(() => { st.sheet = { kind: "form" }; openKakouOrder({ sups: st.sups, places: st.places, units: unitsList(), me, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); waitOpen(id); } }); });
     }

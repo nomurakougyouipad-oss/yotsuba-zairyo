@@ -10,9 +10,11 @@
 // - 写しの形：{ kenmei, n（品物の数）, wait（まだ届いていない品物の数）, people（たのんだ人の数）, last（さいごにたのんだ時刻）, at（作った時刻）,
 //   g: { r{依頼の番号} | o{注文の番号}: { who（たのんだ人。なければ ""＝事務所）, how（app・tel・kakou・nouhin・mitsumori）, at,
 //        l: { 品物の番号: { t（品物の字）, q（数）, u（単位）, s（ようす）, d（届いた時刻）, plan（届く予定の日）, p（届け先）,
-//                         zq・zp（工場の在庫から出した数と工場）, gq（一部届いた数） } } } } }
-//   ようす s：c＝事務所で確認中（まだ注文していない）・w＝注文した・まだ届いていない・p＝一部届いた（加工品）・a＝届いた・
-//   z＝工場の在庫から出す（全部）・n＝事務所：注文しない
+//                         zq・zp（工場の在庫から出した数と工場）, gq（一部届いた数）, wl（まだのわけ「納期おくれ 12/18ごろ」）, cxr（一部届いて、のこりは取り消し） } } } } }
+//   ようす s：c＝事務所で確認中（まだ注文していない）・w＝注文した・まだ届いていない・p＝一部届いた・a＝届いた・
+//   z＝工場の在庫から出す（全部）・n＝事務所：注文しない・x＝事務所が品物を取り消した（12/11）
+// - 12/11 野村さん：品物ごとの「届いた／まだ／取り消し」。一部届いた（p）・品物ごとの届いた日は、加工品だけでなく全部の注文。
+//   まだのわけ（wl）は、事務所がボタンでえらんだことば（納期おくれ・入荷待ち・メーカー取り寄せ）といつごろだけ。事務所だけのメモ（wmemo）は入れない
 // - 写しは、サーバーだけが書く（ルールで、端末からは書けない）。読むのは現場のスマホと事務所の端末
 // - 全部の作りなおし（zairyoKoujiExportAll）は、事務所の ⚙ 設定の「注番の会社」の「工事で見るの写しを作りなおす」から呼ぶ
 import { onValueWritten } from "firebase-functions/v2/database";
@@ -38,9 +40,14 @@ export function cleanText(s, supNames = []) {
   return t.slice(0, 200);
 }
 
-/** 加工品の、品物ごとの届いた数（js/chumon.js の gotList・partOf と同じ数え方） */
+const WAIT_WHY = { late: "納期おくれ", nyuka: "入荷待ち", yose: "メーカー取り寄せ" };   // js/chumon.js と同じ
+/** まだのわけ（「納期おくれ 12/18ごろ」） */
+const waitText = (l, sup) => cleanText([WAIT_WHY[l && l.wt] || "", String((l && l.wday) || "").trim()].filter(Boolean).join(" "), sup).slice(0, 40);
+
+/** 品物ごとの届いた数 { q: {品物: 数}, at: {品物: さいごに届いた時刻} }（js/chumon.js の gotList・partOf と同じ数え方：
+ *  加工品は納品書の明細の行でも数える・ほかの注文は「届いた」の記録 got だけ。12/11） */
 function gotByLine(o) {
-  const ls = o.lines || {}, ids = Object.keys(ls), m = {};
+  const ls = o.lines || {}, ids = Object.keys(ls), m = {}, at = {};
   const lineOf = (key, r) => {
     if (!r) return "";
     if (r.line && ls[r.line]) return r.line;
@@ -48,22 +55,23 @@ function gotByLine(o) {
     if (ids.length === 1 && r.qty != null && !NOT_ITEM.test(String(r.spec || "")) && !(Number(r.amount) < 0 && Number(r.qty) > 0)) return ids[0];
     return "";
   };
-  for (const list of [o.slips, o.npSlips]) for (const s of Object.values(list || {})) for (const [k, r] of Object.entries((s && s.rows) || {})) {
+  if (o.kind === "kakou") for (const list of [o.slips, o.npSlips]) for (const s of Object.values(list || {})) for (const [k, r] of Object.entries((s && s.rows) || {})) {
     const lid = lineOf(k, r);
     if (lid && r.qty != null) m[lid] = (m[lid] || 0) + num(r.qty);
   }
-  for (const g of Object.values(o.got || {})) if (g && ls[g.line]) m[g.line] = (m[g.line] || 0) + num(g.qty);
-  return m;
+  for (const g of Object.values(o.got || {})) if (g && ls[g.line]) { m[g.line] = (m[g.line] || 0) + num(g.qty); if (num(g.at) > (at[g.line] || 0)) at[g.line] = num(g.at); }
+  return { q: m, at };
 }
 
-/** 注文の品物 lid のようす */
-function orderLineState(o, lid, want, got) {
-  if (o.status === "arrived" || o.status === "billed") return { s: "a", d: o.arrivedAt || o.billedAt || null, p: o.basho || "" };
-  if (o.kind === "kakou" && got) {
-    const g = got[lid] || 0;
-    if (g > 0 && g < num(want)) return { s: "p", gq: Math.round(g * 1000) / 1000 };
-  }
-  return { s: "w", plan: o.deliverDate && o.supState === "accepted" ? String(o.deliverDate).slice(0, 10) : "" };
+/** 注文の品物 lid のようす（got＝gotByLine。sup＝材料屋の名前） */
+function orderLineState(o, lid, want, got, sup = []) {
+  const l = (o.lines || {})[lid] || {}, g = (got && got.q[lid]) || 0, gat = (got && got.at[lid]) || null, gq = Math.round(g * 1000) / 1000;
+  if (l.cx) return g > 0 ? { s: "a", d: gat || o.arrivedAt || null, p: o.basho || "", gq, cxr: 1 } : { s: "x" };   // 取り消し（12/11）
+  if (o.status === "arrived" || o.status === "billed") return { s: "a", d: gat || o.arrivedAt || o.billedAt || null, p: o.basho || "" };
+  if (g > 0 && g >= num(want)) return { s: "a", d: gat, p: o.basho || "" };   // この品物は届いた（ほかの品物はまだ。12/11）
+  const wl = waitText(l, sup);
+  if (g > 0) return { s: "p", gq, wl };
+  return { s: "w", plan: o.deliverDate && o.supState === "accepted" ? String(o.deliverDate).slice(0, 10) : "", wl };
 }
 
 /** その注番の写しを作る。入れる品物がなければ null（写しを消す）
@@ -89,7 +97,7 @@ export function buildCopy(cb, reqs, orders, look, ctx = {}) {
       const o = l.orderId && look.order(l.orderId);
       const live = o && o.status !== "cancelled";
       if (live && o.chuban !== cb) continue;   // 事務所が注文の注番を直した品物は、直したほうの注番に出す
-      const st = live ? orderLineState(o, lid, num(l.qty) - zq, o.kind === "kakou" ? gotByLine(o) : null) : { s: "c" };
+      const st = live ? orderLineState(o, lid, num(l.qty) - zq, gotByLine(o), sup) : { s: "c" };
       l2[lid] = strip({ ...base, ...st, ...(zq ? { zq, zp } : {}) });
     }
     if (Object.keys(l2).length) g["r" + rid] = { who: String(r.chumonsha || "").slice(0, 40), how: "app", at: r.sentAt || 0, l: l2 };
@@ -102,12 +110,12 @@ export function buildCopy(cb, reqs, orders, look, ctx = {}) {
     const r = o.reqId ? look.req(o.reqId) : null;
     const key = o.reqId ? "r" + o.reqId : "o" + oid;
     const grp = g[key] || (g[key] = { who: String(o.chumonsha || (r && r.chumonsha) || "").slice(0, 40), how: o.reqId ? "app" : String(o.kind || "tel"), at: (r && r.sentAt) || o.orderedAt || 0, l: {} });
-    const got = o.kind === "kakou" ? gotByLine(o) : null;
+    const got = gotByLine(o);
     for (const [lid, l] of Object.entries(o.lines || {})) {
       if (!l || NOT_ITEM.test(String(l.spec || ""))) continue;
       const t = cleanText(String(l.spec || "") + (l.note ? " " + l.note : ""), sup);
       if (!t) continue;
-      grp.l[lid] = strip({ t, q: qtyOf(l.qty), u: String(l.unit || "").slice(0, 10), ...orderLineState(o, lid, l.qty, got) });
+      grp.l[lid] = strip({ t, q: qtyOf(l.qty), u: String(l.unit || "").slice(0, 10), ...orderLineState(o, lid, l.qty, got, sup) });
     }
     if (!Object.keys(grp.l).length) delete g[key];
     seeKenmei(o.kenmei, o.orderedAt);
@@ -158,11 +166,11 @@ export async function rebuildOne(cb, ctx) {
 }
 
 /** 写しに関係のある所だけ（届いた印の人・金額・写真などが変わっても、作りなおさない） */
-const lineKey = l => l ? [l.spec, l.note, l.qty, l.unit, l.orderId || "", !!l.skip, l.stock ? [l.stock.qty, l.stock.place] : 0] : 0;
+const lineKey = l => l ? [l.spec, l.note, l.qty, l.unit, l.orderId || "", !!l.skip, l.stock ? [l.stock.qty, l.stock.place] : 0, l.cx || "", l.wt || "", l.wday || ""] : 0;
 const linesKey = ls => Object.entries(ls || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, l]) => [k, lineKey(l)]);
 const rowsKey = list => Object.entries(list || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, s]) => [k, Object.entries((s && s.rows) || {}).map(([rk, r]) => [rk, r && r.line, r && r.qty, r && r.spec, r && Number(r.amount) < 0])]);
 export const orderKey = o => o ? JSON.stringify([o.chuban, o.status, o.kind, o.reqId, o.chumonsha, o.orderedAt, o.arrivedAt, o.billedAt, o.basho, o.deliverDate, o.supState, o.kenmei, linesKey(o.lines),
-  o.kind === "kakou" ? [rowsKey(o.slips), rowsKey(o.npSlips), o.got || 0] : 0]) : "";
+  o.kind === "kakou" ? [rowsKey(o.slips), rowsKey(o.npSlips)] : 0, o.got || 0]) : "";   // 届いたの記録 got は、全部の注文で（12/11）
 export const reqKey = r => r ? JSON.stringify([r.chuban, r.status, r.chumonsha, r.sentAt, r.kenmei, linesKey(r.lines)]) : "";
 
 /** 前と後の注番（形の合うものだけ） */

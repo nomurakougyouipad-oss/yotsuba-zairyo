@@ -42,9 +42,9 @@ import { ref, get, push, set, update, query, limitToLast, onValue, serverTimesta
 import { ref as sref, uploadBytes, deleteObject } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js";
 import { db, auth, call, storage } from "./firebase.js";
 import { esc, zenkana, toast, openSheet } from "./common.js";
-import { ymd } from "./tanomu.js";
+import { ymd, fmtQty } from "./tanomu.js";
 import { addSlip, yen, toPrice, toSigned, slipScans, isReturnSlip, ST, slipsOf, npSlipsOf, addNpSlip, sameItems, sameDay, notInOrder, handSlipsOf, moveSlip, matchScore, bestOrder, linesShort, rowIn, addToSlip,
-  checksOrd, sameThing, lineScore, specKey, NOT_ITEM, isKakou, partOf, withUpd } from "./chumon.js";
+  checksOrd, sameThing, lineScore, specKey, NOT_ITEM, isKakou, partOf, withUpd, lineStates, CX_WHY, uncancelUpd, gotNoMatch, PAPER_KIND } from "./chumon.js";
 import { watchJobs, getJob, CHUBAN_RE } from "./nippo.js";
 import { matchSupplier, memoDbKey } from "./line-parse.js";
 import { errorText } from "./touroku.js";
@@ -153,7 +153,10 @@ function noteChubans(texts, known) {
 const noKey = s => String(s || "").normalize("NFKC").toUpperCase().replace(/\s/g, "");
 const sameNo = (a, b) => !!a && !!b && noKey(a) === noKey(b);
 /** 金額のない紙か（どの行にも金額がない・ぜんぶ 0 も同じ。③）。材料集計表は、いつも金額のある表 */
-const noPriceOf = gr => !gr.table && gr.rows.every(r => r.amount == null || r.amount === 0);
+const noPriceOf = gr => !gr.table && !gr.hand && gr.rows.every(r => r.amount == null || r.amount === 0);
+/** 手で入れる納品書（12/12 ④）：空の行・まだ何も書いていないか */
+const blankRow = () => ({ spec: "", qty: null, unit: "", price: null, amount: null });
+const blankHand = gr => !!gr.hand && !gr.chuban && !gr.supId && !gr.no && gr.rows.every(r => !r.spec && r.qty == null && r.price == null && r.amount == null);
 
 const pageNum = v => { const n = num(v); return n != null && n >= 1 && n <= 20 ? Math.round(n) : null; };
 function toGroups(res, supList, extra = {}) {
@@ -202,7 +205,7 @@ function toGroups(res, supList, extra = {}) {
 }
 
 /** 納品書の取りこみの画面を開く。opts = { sups, getOrders() → 注文の並び, me } */
-export function openImport({ sups, getOrders, me }) {
+export function openImport({ sups, getOrders, me, hand = false }) {
   const supList = Object.entries(sups || {}).sort(byOrder);
   const cards = [];   // [{ name, page, thumb, parts, status: "wait"|"reading"|"done"|"err"|"notslip", kind, err, groups }]
   let jobs = null, stopJobs = null, closeLog = null, kaisha = {}, kotei = {}, codesOk = false, alias = {};   // alias＝材料屋ごとに覚えた納品書の書き方（11/19）
@@ -212,7 +215,7 @@ export function openImport({ sups, getOrders, me }) {
     <div class="pw" id="impWrap">
       <div class="panel-head"><div><span class="eyebrow">スキャンした納品書（PDF・写真）</span><h2 id="panelTitle">納品書の取りこみ</h2></div>
         <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
-      <p class="hint">納品書のスキャンをえらぶか、ここにドラッグしてください。AI が読んで表にします（1枚 10〜20秒）。読んだものとスキャンを見くらべて、注文に入れます。</p>
+      <p class="hint" id="impHint">納品書のスキャンをえらぶか、ここにドラッグしてください。AI が読んで表にします（1枚 10〜20秒）。読んだものとスキャンを見くらべて、注文に入れます。</p>
       <label class="imp-drop" id="impDrop"><input type="file" id="impFile" accept=".pdf,image/*,.xlsx,.xls,.csv,.tsv,.txt" multiple hidden>
         <span class="btn">ファイルをえらぶ</span><span class="hint">スキャンした PDF・写真（JPEG・PNG）／材料集計表の Excel・CSV。何枚でもいっしょに入れられます</span></label>
       <details class="block hidbox" id="impPasteBox"><summary>表をはりつける（Excel からコピーした表）</summary>
@@ -220,6 +223,7 @@ export function openImport({ sups, getOrders, me }) {
         <div class="row"><button type="button" class="btn" id="impPasteGo">読み取る</button></div></details>
       <details class="block hidbox" id="impLog"><summary>前の取りこみ（まとめて取り消す）</summary><div id="impLogList" class="stack"><p class="muted">読んでいます…</p></div></details>
       <div id="impList" class="stack"></div>
+      <div class="imp-hand-add"><button type="button" class="btn" id="impHandAdd">＋ 納品書を手で入れる（スキャンのない納品書）</button></div>
       <div class="sheet-foot" id="impFoot" hidden><p class="err" id="impErr"></p>
         <button type="button" class="btn primary big full" id="impGo"></button></div>
     </div>`;
@@ -231,6 +235,12 @@ export function openImport({ sups, getOrders, me }) {
     Promise.all([get(ref(db, "common/kaisha")).then(s => { kaisha = s.val() || {}; }), get(ref(db, "common/kotei")).then(s => { kotei = s.val() || {}; })])
       .then(() => { codesOk = true; }, () => { });   // 読めるまでは、頭文字の知らせは出さない（まちがって出さないように）
     get(ref(db, "zairyo/master/slipAlias")).then(s => { alias = s.val() || {}; refresh(); }, () => { });   // 覚えた納品書の書き方（11/19）
+    if (hand) {   // 「納品書を手で入れる」から開いた（12/12 ④）：スキャン・表の所はしまって、空の納品書を1枚
+      g("#panelTitle").textContent = "納品書を手で入れる";
+      g(".panel-head .eyebrow").textContent = "スキャンのない納品書";
+      for (const s of ["#impHint", "#impDrop", "#impPasteBox"]) g(s).style.display = "none";
+      g("#impHandAdd").textContent = "＋ もう1枚、手で入れる";
+    }
 
     /* ---------- 読む ---------- */
     async function addFiles(files) {
@@ -278,6 +288,15 @@ export function openImport({ sups, getOrders, me }) {
       render();
     }
 
+    /** 手で入れる納品書（12/12 ④）：アプリで注文していない納品書（電話で頼んだ分・お店で買った分など）を、材料屋・注番・品物と金額で入れる。
+     *  入れ方は取りこみと同じ（同じ注番・同じ材料屋の注文があれば「その注文の納品書ですか？」・なければ新しい注文として入れる・まとめて取り消す） */
+    function addHand() {
+      const gr = { chuban: "", supId: "", supRaw: "", no: "", date: ymd(0), rows: [blankRow(), blankRow()], dest: "", saved: false, err: "", hand: true, chEdited: true, doubt: [] };
+      cards.push({ name: "手で入れた納品書", hand: true, status: "done", groups: [gr] });
+      render();
+      const box = g(`.imp-g[data-c="${cards.length - 1}"]`);
+      if (box) { box.scrollIntoView({ block: "start" }); const f = box.querySelector('[data-f="supId"]'); if (f) f.focus({ preventScroll: true }); }
+    }
     async function readCard(c, force = false) {
       c.started = true;
       c.status = "reading";
@@ -382,7 +401,7 @@ export function openImport({ sups, getOrders, me }) {
     /** 入れる先になる注文（注番＋材料屋で、まだ届いていないか届いた注文） */
     const hitsOf = gr => candidates(gr).filter(o => o.supplier === gr.supId && (o.status === "wait" || o.status === "arrived"));
     /** 入れる先の注文。2つ以上あれば、品名とサイズがいちばん合う注文（11/4 YY26079：前は新しい注文で、10X25 の納品書が M6×15 に入った） */
-    const hitOf = gr => bestOrder(hitsOf(gr), gr.rows);
+    const hitOf = gr => { const hs = hitsOf(gr), byNo = hs.filter(o => gotNoMatch(o, gr.no).length); return bestOrder(byNo.length ? byNo : hs, gr.rows); };   // 伝票番号が「届いた」の番号と同じ注文を先に（12/12 ②）
     /** 前に入れた納品書と同じ紙（B・C で、えらんでもらう）：取りこんだ納品書なら「入れない／移す」、手で入れた金額なら「入れない／置きかえる」 */
     const storedDup = d => !!(d && d.o && !d.priced && !d.paper && !d.cont);
     /** えらんだこと（gr.act）は、いまの入れる先のときだけ生きている（入れる先が変わったら、えらびなおし） */
@@ -393,6 +412,11 @@ export function openImport({ sups, getOrders, me }) {
     function defaultDest(gr) {
       const d = dupOf(gr);
       if (d) return d.cont ? d.o.id : "skip";   // 2枚つづきのつづきの紙は、前の紙の注文に（11/4）
+      if (gr.hand) {   // 手で入れる納品書（④）：同じ注番・同じ材料屋の注文があれば、えらんでもらう（伝票番号が合えばその注文）。なければ新しい注文
+        if (!CHUBAN_RE.test(gr.chuban) || !gr.supId) return "";
+        const hs = hitsOf(gr), byNo = hs.filter(o => gotNoMatch(o, gr.no).length);
+        return byNo.length === 1 ? byNo[0].id : hs.length ? "" : "new";
+      }
       const hit = hitOf(gr);
       if (hit) return hit.id;
       return noPriceOf(gr) ? "skip" : "";   // 合う注文がないときは、事務員さんが「新しい注文として入れる」か「入れない」をえらぶ。金額のない紙は「入れない」（①）
@@ -411,8 +435,8 @@ export function openImport({ sups, getOrders, me }) {
     function keyDoubts(gr) {
       const d = [];
       if (!gr.supId && gr.supRaw) d.push(`材料屋「${gr.supRaw}」が分かりません。えらんでください`);
-      else if (!gr.supId && gr.table) d.push("材料屋の列がありません。えらんでください");
-      if (!CHUBAN_RE.test(gr.chuban)) d.push(gr.chEdited ? "注番を正しく入れてください（例 AB26123）" : "注番が読めませんでした。入れてください");
+      else if (!gr.supId && (gr.table || gr.hand)) d.push(gr.hand ? "材料屋をえらんでください" : "材料屋の列がありません。えらんでください");
+      if (!CHUBAN_RE.test(gr.chuban)) d.push(gr.hand && !gr.chuban ? "注番を入れてください（例 AB26123）" : gr.chEdited ? "注番を正しく入れてください（例 AB26123）" : "注番が読めませんでした。入れてください");
       else if (codesOk && !prefixOk(gr.chuban)) d.push(`注番の頭文字「${gr.chuban.slice(0, 2)}」が、注番の会社の表にありません`);
       const t = totalDoubt(gr);
       if (t) d.push(t);
@@ -506,10 +530,86 @@ export function openImport({ sups, getOrders, me }) {
         <div class="pr-pair"><div class="pr-col"><h5>注文の品物（アプリの注文）</h5>${left}</div><div class="pr-col"><h5>納品書の行（紙）</h5>${right}</div></div>
         ${now ? '<p class="hint">加工品は、全部そろうまで「材料がまだ届いていない」のまま（カードに「一部届いた」）です。そろったら「届いた」になります。</p>' : ""}</details>`;
     }
+    /* ---------- この納品書で届いた品物（12/12 ③ 野村さん・事務員さん「丸棒・平板は来たのにメッシュはまだ」） ----------
+       品物2つ以上の「まだ」の注文（加工品・めっきはのぞく）は、納品書にのっている品物だけ「届いた」にする。
+       はじめは「注文の品物とくらべる」で合った品物にチェック。届いた数は、合った行の数（単位が注文と同じときだけ。のこりより多くしない）、ほかは、のこり全部。
+       チェックで変えられる。のっていない品物は「まだ」のまま。その場で「取り消す」もできる（取りこみの記録に cx。まとめて取り消すと、もどる）。
+       もう「届いた」の品物は、チェックを変えられない（合っていれば、この納品書をつける） */
+    const unitKey = s => String(s || "").replace(/\s/g, "");
+    function pickOf(gr) {
+      if (!gr.dest || gr.dest === "new" || gr.dest === "skip") return null;
+      const o = orderOf(gr.dest), a = actOf(gr), d = dupOf(gr);
+      if (!o || o.status !== "wait" || isKakou(o) || o.kind === "mekki" || (a && a.kind === "move") || (d && d.cont)) return null;
+      const st = lineStates(o).filter(x => !x.l.cx);
+      if (st.length < 2) return null;
+      const prs = pairOf(gr, o), lp = gr.lp || {}, lcx = gr.lcx || {}, noLids = new Set(gotNoMatch(o, gr.no).map(([, g]) => g.line));
+      return st.map(x => {
+        const rs = gr.rows.filter((r, i) => prs[i] && prs[i].lid === x.lid);
+        const byNo = noLids.has(x.lid), att = x.st === "a" || (x.st === "p" && byNo);   // att：もう届いている分に、この紙をつけるだけ（12/12 ②：一部届いたでも、伝票番号が同じなら）
+        if (att) return { ...x, att, byNo, rest: 0, match: rs, on: rs.length > 0 || byNo, qty: "", cx: "" };
+        const rest = x.st === "p" ? Math.max(0, x.want - x.got) : x.want;
+        const same = rs.length && rs.every(r => Number(r.qty) > 0 && unitKey(r.unit) === unitKey(x.l.unit));
+        const auto = same ? Math.min(rest, rs.reduce((t, r) => t + Number(r.qty), 0)) : rest;
+        const u = lp[x.lid] || {}, on = u.on != null ? u.on : rs.length > 0;
+        return { ...x, att: false, byNo, rest, match: rs, on, qty: u.qty != null ? u.qty : fmtQty(auto), cx: !on ? lcx[x.lid] || "" : "" };
+      });
+    }
+    /** 入れたらどうなるか（「2品が届いた・1品はまだ」など） */
+    function pickSum(pk) {
+      const w = pk.filter(x => !x.att), on = w.filter(x => x.on);
+      const cx = w.filter(x => !x.on && x.cx).length, off = w.filter(x => !x.on && !x.cx).length + pk.filter(x => x.att && x.st === "p").length;   // 一部届いた分に紙をつけるだけの品物は、のこりが「まだ」
+      const part = on.filter(x => { const q = toPrice(x.qty); return q != null && q < x.rest; }).length;
+      if (!on.length) return pk.some(x => x.att && x.on) ? `この納品書の品物は、もう「届いた」になっています${off ? `（のこり${off}品はまだ）` : ""}${cx ? `・${cx}品は取り消し` : ""}` : "";
+      if (!off && !cx && !part) return `${pk.some(x => x.st === "a" || x.st === "p") ? "のこりが全部届いた" : "全部届いた"}（${on.length}品）`;
+      return `${on.length}品が届いた${part ? `（うち${part}品は一部）` : ""}${off ? `・${off}品はまだ` : ""}${cx ? `・${cx}品は取り消し` : ""}`;
+    }
+    const pickSumLine = pk => { const t = pickSum(pk); return t ? `入れると：${t}` : "この納品書で届いた品物にチェックしてください"; };
+    function pickErr(gr) {
+      const pk = pickOf(gr);
+      if (!pk) return "";
+      for (const x of pk) if (!x.att && x.on) { const q = toPrice(x.qty); if (q == null || !(q > 0)) return `「${x.l.spec}」の届いた数を入れてください`; }
+      return pk.some(x => x.on) ? "" : "この納品書で届いた品物にチェックしてください（のっていない品物は「まだ」のまま）";
+    }
+    function pickHTML(gr) {
+      const pk = pickOf(gr);
+      if (!pk) return "";
+      const row = x => {
+        const u = esc(x.l.unit || ""), nm = `<b>${esc(x.l.spec)}</b>${x.l.note ? " " + esc(x.l.note) : ""}　×${esc(fmtQty(x.want))}${u}`;
+        const from = x.match.length ? `<span class="lp-from">納品書の「${esc(x.match.map(r => r.spec).join("」「"))}」${x.match.some(r => r.qty != null) ? `（${x.match.map(r => esc(fmtQty(r.qty ?? "")) + esc(r.unit || "")).join("・")}）` : ""}</span>` : "";
+        if (x.att) return `<div class="lp-row a"><label class="lp-ck"><input type="checkbox" disabled${x.on ? " checked" : ""}><span>${nm}</span></label>
+          <span class="lp-sub">${(w => (x.st === "p" ? `一部届いた（${esc(fmtQty(x.got))}${u}${w ? "・" + w : ""}）` : `もう「届いた」${w ? `（${w}）` : ""}`))(x.paper ? esc(x.paper) : dayMD(x.day))}${x.on ? ` → この納品書の分${x.st === "p" ? `（のこり ${esc(fmtQty(x.want - x.got))}${u} はまだ）` : ""}` : ""}</span></div>`;
+        const sub = x.on
+          ? `<span class="lp-sub">届いた数<input class="inp num sm" data-lpq="${esc(x.lid)}" inputmode="decimal" value="${esc(x.qty)}" aria-label="${esc(x.l.spec)} の届いた数">${u}${x.st === "p" ? `（前に ${esc(fmtQty(x.got))}${u} 届いている）` : ""}${from}</span>`
+          : x.cx ? `<span class="lp-sub cx">${x.st === "p" ? "のこりを取り消す" : "取り消す"}：<select class="inp sm" data-lpcxw="${esc(x.lid)}" aria-label="取り消すわけ">${Object.entries(CX_WHY).map(([k, v]) => `<option value="${k}"${x.cx === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select><button type="button" class="linkbtn muted" data-lpcxno="${esc(x.lid)}">やめる</button></span>`
+          : `<span class="lp-sub w">納品書にのっていません → まだのまま（届いていればチェック）<button type="button" class="linkbtn" data-lpcx="${esc(x.lid)}">${x.st === "p" ? "のこりを取り消す" : "取り消す"}</button></span>`;
+        return `<div class="lp-row${x.on ? "" : " off"}${x.cx ? " cxp" : ""}"><label class="lp-ck"><input type="checkbox" data-lpon="${esc(x.lid)}"${x.on ? " checked" : ""} aria-label="${esc(x.l.spec)} はこの納品書で届いた"><span>${nm}</span></label>${sub}</div>`;
+      };
+      return `<div class="lp-box">
+          <h5>この納品書で届いた品物</h5>
+          <p class="hint">「注文の品物とくらべる」で合った品物にチェックしています。チェックした品物が「届いた」になります（数が足りなければ一部届いた）。のっていない品物は「まだ」のままです。</p>
+          ${pk.map(row).join("")}
+          <p class="lp-sum" data-lpsum>${esc(pickSumLine(pk))}</p>
+        </div>`;
+    }
+    /** 伝票番号が、先に「届いた」で入れた送り状・手配連絡表の番号と同じ（12/12 ②）：入れる先がその注文なら「合いました」。ほかの注文なら「この注文に入れる」 */
+    const dayMD = d => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : "");
+    function noHitHTML(gr) {
+      if (!gr.no || !gr.supId) return "";
+      const cur = gr.dest && gr.dest !== "new" && gr.dest !== "skip" ? orderOf(gr.dest) : null;
+      const via = o => { const [, g] = gotNoMatch(o, gr.no)[0]; return `${dayMD(g.date) ? dayMD(g.date) + " に" : ""}「届いた」で入れた分（${PAPER_KIND[g.paper] || "伝票"} No.${g.no}${g.by ? "・" + g.by : ""}）`; };
+      if (cur && gotNoMatch(cur, gr.no).length) return `<p class="ok-line">✔ 伝票番号 ${esc(gr.no)} が合いました：${esc(via(cur))}</p>`;
+      const o = (getOrders() || []).filter(x => x !== cur && x.supplier === gr.supId && (x.status === "wait" || x.status === "arrived") && gotNoMatch(x, gr.no).length)
+        .sort((a, b) => (a.status === "wait" ? 0 : 1) - (b.status === "wait" ? 0 : 1) || (b.orderedAt || 0) - (a.orderedAt || 0))[0];
+      if (!o) return "";
+      const same = o.chuban === gr.chuban;
+      return `<div class="notbox">伝票番号 ${esc(gr.no)} が合う注文があります
+          <span>${esc(o.supplierName)}・${esc(o.chuban)}［${esc(linesShort(o, 24))}］：${esc(via(o))}${same ? "" : `。注番がちがいます（納品書は ${esc(gr.chuban || "なし")}）。押すと、注番も直します`}</span>
+          <button type="button" class="btn" ${same ? "data-best" : "data-near"}="${esc(o.id)}">この注文に入れる</button></div>`;
+    }
     /** 同じ注番・同じ材料屋の注文が2つ以上（A。11/4）：品名がいちばん合う注文をえらんだと知らせる。合わない方をえらんでいたら「注文の品物とちがうようです」 */
     function whichHTML(gr, hs) {
       const cur = hs.find(o => o.id === gr.dest);
-      if (hs.length < 2 || !cur) return "";
+      if (hs.length < 2 || !cur || gotNoMatch(cur, gr.no).length) return "";   // 伝票番号で合ったときは「合いました」だけ
       const sc = o => matchScore(o, gr.rows), best = bestOrder(hs, gr.rows), top = sc(best);
       if (hs.filter(o => sc(o) === top).length > 1) return `<p class="hint warn">同じ注番・同じ材料屋の注文が ${hs.length}つ あります。品名では見分けられないので、どの注文か、たしかめてください。</p>`;
       if (cur === best) return `<p class="hint">同じ注番・同じ材料屋の注文が ${hs.length}つ あります。品名とサイズがいちばん合う注文（${esc(linesShort(best))}）をえらびました。</p>`;
@@ -585,6 +685,7 @@ export function openImport({ sups, getOrders, me }) {
      *  同じ注番の注文が1つもなければ2つのボタン、ほかの材料屋の注文があれば、えらぶ所。
      *  11/4：いちばん上に「上の注番・材料屋を直すと、合う注文が出ます」。注番が1字ちがいの注文があれば「この注文ではありませんか？」 */
     function destHTML(gr) {
+      if (gr.hand && (!CHUBAN_RE.test(gr.chuban) || !gr.supId)) return '<p class="hint">材料屋と注番を入れると、同じ注番・同じ材料屋の注文がアプリにあるか、さがします。</p>';
       const cand = candidates(gr), hs = hitsOf(gr), d = dupOf(gr);
       if (storedDup(d)) return d.multi || d.s.imp ? moveHTML(gr, d) : handHTML(gr, d.o, [[d.sid, d.s]], true);
       if (d && d.cont) return contHTML(gr, d);
@@ -605,7 +706,12 @@ export function openImport({ sups, getOrders, me }) {
       const none = !d && CHUBAN_RE.test(gr.chuban) && gr.supId && !cand.some(o => o.supplier === gr.supId);
       if (!none) {
         const a = actOf(gr), ho = handWait(gr) ? orderOf(gr.dest) : a && a.kind === "skip" ? orderOf(a.to) : null;   // 「入れない」を押したあとも、箱は出しておく
-        return `<label class="mini">どの注文に入れますか？<select class="inp" data-f="dest">${opts}</select></label>${supWarnHTML(gr)}${newHint}${withHTML(gr)}${whichHTML(gr, hs)}${pairHTML(gr)}${ho ? handHTML(gr, ho, handSlipsOf(ho), false) : ""}`;
+        // 手で入れる納品書（④）：同じ注番・同じ材料屋の注文があれば、先に聞く（2回入らないように）
+        const askHand = gr.hand && !gr.picked && !gr.dest && hs.length ? `<div class="notbox">同じ注番・同じ材料屋の注文が、アプリにあります
+            <span>その注文の納品書なら、その注文に入れてください（2回入らないように）。アプリで注文していない分なら「べつの納品書」。</span>
+            ${hs.slice(0, 3).map(o => `<button type="button" class="btn" data-best="${esc(o.id)}">［${esc(linesShort(o, 24))}］（${md(o.orderedAt)} 注文・${ST[o.status].chip}）の納品書として入れる</button>`).join("")}
+            <button type="button" class="btn" data-dest="new">べつの納品書（新しい注文として入れる）</button></div>` : "";
+        return `${askHand}<label class="mini">どの注文に入れますか？<select class="inp" data-f="dest">${opts}</select></label>${noHitHTML(gr)}${supWarnHTML(gr)}${newHint}${withHTML(gr)}${whichHTML(gr, hs)}${pairHTML(gr)}${pickHTML(gr)}${ho ? handHTML(gr, ho, handSlipsOf(ho), false) : ""}`;
       }
       const btn = (v, label) => `<button type="button" class="btn" data-dest="${v}" aria-pressed="${gr.dest === v}">${label}</button>`;
       const near = nearOf(gr);
@@ -615,11 +721,16 @@ export function openImport({ sups, getOrders, me }) {
           ${near.map(o => `<div class="near-row"><span>${esc(o.supplierName)}・<b>${dif(o.chuban)}</b> ${about(o)}</span><button type="button" class="btn" data-near="${esc(o.id)}">この注文に入れる</button></div>`).join("")}
           <p class="hint">押すと、上の注番をその注文の注番に直して、その注文に入れます。</p>
         </div>` : "";
+      if (gr.hand) return `<div class="dest-q">
+          <h4>新しい注文として入れます</h4>
+          <p>この注番（${esc(gr.chuban)}）・${esc((sups[gr.supId] || {}).name || "")} の注文は、アプリにありません。入れると「納品書から入れた注文」を作って「届いた」にします。</p>
+          ${noHitHTML(gr)}${nearHTML}
+        </div>${newHint}`;   // 手で入れる納品書（④）：読みまちがいの話・「入れない」は出さない
       return `<div class="dest-q">
           <h4>どの注文に入れますか？</h4>
           <p class="dest-tip">注番や材料屋の読みまちがいかもしれないときは、上の注番・材料屋を直すと、合う注文が出ます。</p>
           <p>${gr.handPriced && !noPriceOf(gr) ? "<b>金額を入れたので、金額のある納品書として入れます。</b>" : ""}この注番（${esc(gr.chuban)}）・${esc((sups[gr.supId] || {}).name || "")} の注文は、アプリにありません。</p>
-          ${nearHTML}
+          ${noHitHTML(gr)}${nearHTML}
           <ul><li>職員が引き取りに行った分など、<b>アプリで注文していない分</b> →「新しい注文として入れる」</li>
             <li><b>送り状・控え</b>（納品書がべつにある）→「入れない」${gr.dest === "skip" ? "のまま" : ""}</li></ul>
           ${cand.length ? `<select class="inp" data-f="dest" aria-label="どの注文に入れますか">${opts}</select>${supWarnHTML(gr)}`
@@ -653,7 +764,7 @@ export function openImport({ sups, getOrders, me }) {
           <div class="imp-rows">
             ${gr.rows.map((r, ri) => `<div class="imp-row" data-r="${ri}">
               <div class="imp-rhead"><span>品名</span><button type="button" class="linkbtn muted" data-rdel="${ri}">この行を消す ×</button></div>
-              <textarea class="inp imp-spec" data-rf="spec" rows="${Math.min(4, Math.max(1, Math.ceil([...r.spec].length / 28)))}" aria-label="品名">${esc(r.spec)}</textarea>
+              <textarea class="inp imp-spec" data-rf="spec" rows="${Math.min(4, Math.max(1, Math.ceil([...r.spec].length / 28)))}" aria-label="品名"${gr.hand ? ' placeholder="品名（例 SUS 六角ボルト M12×40）"' : ""}>${esc(r.spec)}</textarea>
               <div class="imp-nums">
                 <label class="mini n-qty">数<input class="inp num" data-rf="qty" inputmode="decimal" value="${r.qty ?? ""}"></label>
                 <label class="mini n-unit">単位<input class="inp" data-rf="unit" value="${esc(r.unit)}"></label>
@@ -663,6 +774,7 @@ export function openImport({ sups, getOrders, me }) {
               <p class="hint warn" data-rhint${needQty(r) ? "" : " hidden"}>数を入れると、金額が出ます（金額を直接入れてもよい）</p>
             </div>`).join("")}
           </div>
+          ${gr.hand ? '<button type="button" class="linkbtn imp-radd" data-radd>＋ 行を足す</button>' : ""}
           ${isReturnSlip({ rows: gr.rows }) ? '<p class="hint"><span class="tag ret-tag">返品・交換</span>数がマイナスの行（返品）があります。材料費には、マイナスの分も入れます（単価の記録にはしません）。</p>' : ""}
           <p class="imp-sum">${sumHTML(gr)}</p>
           <div class="imp-dest" data-destbox>${destHTML(gr)}</div>
@@ -671,6 +783,12 @@ export function openImport({ sups, getOrders, me }) {
     }
     function cardHTML(c, ci) {
       const title = `${esc(c.name)}${c.page ? `（${c.page}ページ）` : ""}`;
+      if (c.hand) return `
+        <section class="imp-card hand">
+          <div class="imp-body"><div class="imp-hand-h"><b>手で入れる納品書</b>${c.groups.some(x => x.saved) ? "" : `<button type="button" class="linkbtn muted" data-hdel="${ci}">この納品書をやめる ×</button>`}</div>
+            ${c.groups.some(x => x.saved) ? "" : '<p class="hint">納品書を見ながら、材料屋・注番・品物と金額を入れてください。品物ごとに書かなくても、1行目に合計の金額だけでも入れられます（品名は「納品書のとおり」になります）。</p>'}
+            ${c.groups.map((gr, gi) => groupHTML(gr, ci, gi)).join("")}</div>
+        </section>`;
       if (c.table) {
         return `
         <section class="imp-card table">
@@ -758,10 +876,21 @@ export function openImport({ sups, getOrders, me }) {
         gr.picked = !d;
         render();
       }
+      else if (t.dataset.lpcx) { const gr = groupAt(t); (gr.lcx = gr.lcx || {})[t.dataset.lpcx] = "nai"; refresh(); }   // のっていない品物を取り消す（12/12）
+      else if (t.dataset.lpcxno) { const gr = groupAt(t); if (gr.lcx) delete gr.lcx[t.dataset.lpcxno]; refresh(); }
+      else if ("radd" in t.dataset) {   // 手で入れる納品書（④）：行を足す
+        const gr = groupAt(t);
+        gr.rows.push(blankRow());
+        render();
+        const box = t.dataset && g(`.imp-g[data-c="${cards.findIndex(c => c.groups.includes(gr))}"]`), rs = box ? box.querySelectorAll('[data-rf="spec"]') : [];
+        if (rs.length) rs[rs.length - 1].focus();
+      }
+      else if (t.dataset.hdel) { cards.splice(Number(t.dataset.hdel), 1); render(); }   // 手で入れる納品書をやめる
+      else if (t.id === "impHandAdd") addHand();
       else if (t.dataset.rdel) {
         const gr = groupAt(t);
         gr.rows.splice(Number(t.dataset.rdel), 1);
-        if (!gr.rows.length) gr.dest = "skip";
+        if (!gr.rows.length && !gr.hand) gr.dest = "skip";
         render();
       }
       else if (t.id === "impPasteGo") {
@@ -783,6 +912,13 @@ export function openImport({ sups, getOrders, me }) {
     w.addEventListener("input", e => {
       const t = e.target, gr = groupAt(t);
       if (!gr) return;
+      if (t.dataset.lpq) {   // この納品書で届いた数（12/12）：下の「入れると：…」だけ、かきなおす（打っている欄はそのまま）
+        gr.lp = gr.lp || {};
+        gr.lp[t.dataset.lpq] = { ...(gr.lp[t.dataset.lpq] || {}), on: true, qty: t.value.trim() };
+        const s = t.closest(".lp-box") && t.closest(".lp-box").querySelector("[data-lpsum]"), pk = pickOf(gr);
+        if (s && pk) s.textContent = pickSumLine(pk);
+        return;
+      }
       if (t.dataset.rf) {
         const r = gr.rows[Number(t.closest("[data-r]").dataset.r)], f = t.dataset.rf;
         const np0 = noPriceOf(gr);
@@ -810,13 +946,20 @@ export function openImport({ sups, getOrders, me }) {
         // 7字そろったら（例 AB26123）、欄から出るのを待たずに、すぐ合う注文をさがしなおす（11/4）。そろっていない間は、欄から出たとき（change）
         const v = fixChuban(t.value);
         if (CHUBAN_RE.test(v) && v !== gr.chuban) setChuban(gr, v);
-      } else if (t.dataset.f === "no") gr.no = t.value.trim();
+      } else if (t.dataset.f === "no") {
+        gr.no = t.value.trim();
+        if (gr.hand && !gr.picked) { gr.dest = defaultDest(gr); refresh(); }   // 手で入れる納品書：伝票番号が「届いた」の番号と合えば、その注文に（②）
+      }
     });
     w.addEventListener("change", e => {
       const t = e.target, gr = groupAt(t);
       // 注文の品物とくらべる（11/19）：「どの注文の品物？」をえらんだ・「この書き方を覚える」
       if (gr && t.dataset.rpair != null) { const r = gr.rows[Number(t.dataset.rpair)]; if (r) { r.pick = t.value || undefined; if (r.learn == null) r.learn = true; refresh(); } return; }
       if (gr && t.dataset.rlearn != null) { const r = gr.rows[Number(t.dataset.rlearn)]; if (r) r.learn = t.checked; return; }
+      // この納品書で届いた品物（12/12）：チェック・取り消すわけ。届いた数は、打っているときに入れてある
+      if (gr && t.dataset.lpon) { gr.lp = gr.lp || {}; gr.lp[t.dataset.lpon] = { ...(gr.lp[t.dataset.lpon] || {}), on: t.checked }; if (t.checked && gr.lcx) delete gr.lcx[t.dataset.lpon]; refresh(); return; }
+      if (gr && t.dataset.lpcxw) { (gr.lcx = gr.lcx || {})[t.dataset.lpcxw] = t.value; return; }
+      if (gr && t.dataset.lpq) return;
       // 同じ注番・同じ材料屋のほかの注文も、この納品書にまとめる（11/25）：チェックした注文だけ
       if (gr && t.dataset.with) { gr.with = gr.with || new Set(); if (t.checked) gr.with.add(t.dataset.with); else gr.with.delete(t.dataset.with); return; }
       if (gr && t.dataset.supok != null) { gr.supOk = t.checked; if (t.checked) { const err = t.closest(".imp-g") && t.closest(".imp-g").querySelector(".imp-err, .err"); if (err && /材料屋がちがう/.test(err.textContent)) err.textContent = ""; } return; }   // 材料屋がちがう注文に「それでも、この注文に入れる」（11/25）
@@ -837,12 +980,20 @@ export function openImport({ sups, getOrders, me }) {
     async function saveAll() {
       const list = ready();
       g("#impErr").textContent = "";
+      for (const gr of list) if (gr.hand) {   // 手で入れる納品書（④）：何も書いていない行は入れない。品名がなければ「納品書のとおり」
+        const keep = gr.rows.filter(r => r.spec || r.qty != null || r.price != null || r.amount != null);
+        keep.forEach(r => { if (!r.spec) r.spec = "納品書のとおり"; });
+        gr.handEmpty = !keep.length;
+        gr.rows = keep.length ? keep : [blankRow()];   // 何も書いていなければ、空の行を1つのこして止める
+      }
       for (const gr of list) {
         gr.err = "";
         if (!CHUBAN_RE.test(gr.chuban)) gr.err = "注番を正しく入れてください（例 AB26123）";
         else if (!gr.supId) gr.err = "材料屋をえらんでください";
+        else if (gr.hand && gr.handEmpty) gr.err = "品物か金額を入れてください（合計の金額だけでもよい）";
         else if (!noPriceOf(gr) && gr.rows.some(r => r.amount == null)) gr.err = "金額が入っていない行があります";
         else if (supMismatch(gr) && !gr.supOk && !(actOf(gr) && actOf(gr).kind === "move")) gr.err = "材料屋がちがう注文です。入れる先を直すか、「それでも、この注文に入れる」にチェックしてください";   // 11/25
+        else if (pickErr(gr)) gr.err = pickErr(gr);   // この納品書で届いた品物（12/12）
       }
       if (list.some(gr => gr.err)) { render(); g("#impErr").textContent = "直してほしい所があります（赤い字）"; return; }
       const go = g("#impGo");
@@ -869,6 +1020,11 @@ export function openImport({ sups, getOrders, me }) {
           const o = created ? await newOrder(gr) : (getOrders() || []).find(x => x.id === gr.dest);
           if (!o) throw new Error("入れる先の注文が見つかりません");
           const item = { orderId: o.id, created, arrived: o.status === "wait", amount: np ? 0 : sumOf(gr), chuban: o.chuban, sup: o.supplier, no: gr.no || "" };
+          // この納品書で届いた品物（12/12）：チェックした品物と届いた数（もう「届いた」の品物は、この紙をつけるだけ）・いっしょに取り消す品物
+          const pk = created ? null : pickOf(gr);
+          const pick = pk ? { lines: Object.fromEntries(pk.filter(x => x.on).map(x => [x.lid, x.att ? null : toPrice(x.qty)])), cancel: Object.fromEntries(pk.filter(x => !x.on && x.cx).map(x => [x.lid, x.cx])) } : {};
+          if (pick.cancel && Object.keys(pick.cancel).length) item.cx = pick.cancel;   // まとめて取り消すときに、もどす
+          const pickText = pk ? pickSum(pk) : "";
           // AI が読んだ材料屋（紙の字）と、取りこみの画面の材料屋（11/25：あとで、どうしてこの注文に入ったかを、しらべられるように）
           if (gr.supRaw) item.readSup = String(gr.supRaw).slice(0, 60);
           if (gr.supId) item.slipSup = gr.supId;
@@ -893,7 +1049,7 @@ export function openImport({ sups, getOrders, me }) {
             if (gr.no) paper.no = gr.no;
             const scan = await scanOf(c);
             if (scan) paper.scan = scan;
-            item.npId = (await addNpSlip(o, paper, me)).npId;
+            item.npId = (await addNpSlip(o, paper, me, pick)).npId;
           } else if (d && d.cont && d.o.id === o.id) {   // 2枚つづきのつづきの紙：前に入れた納品書に足す（11/4 OS26315）
             const keep = gr.rows.map((r, i) => (d.add.includes(r) ? Object.values(rows)[i] : null)).filter(Boolean);   // まだ入っていない行だけ
             item.amount = addSum(d);
@@ -914,7 +1070,7 @@ export function openImport({ sups, getOrders, me }) {
               slip.pages = Math.min(20, Math.max(2, gr.pages || 0, gr.cards.length));
             }
             const withs = withCands(gr).filter(x => gr.with && gr.with.has(x.id));   // まとめる注文（11/25）：入れる前にえらんだもの
-            const r = await addSlip(o, slip, me, { replace: act && act.kind === "replace" ? act.sids : [] });   // C「置きかえる」は手で入れた金額を消す
+            const r = await addSlip(o, slip, me, { replace: act && act.kind === "replace" ? act.sids : [], ...pick });   // C「置きかえる」は手で入れた金額を消す・えらんだ品物だけ「届いた」（12/12）
             item.slipId = r.sid;
             if (r.priceIds.length) item.priceIds = r.priceIds;
             if (withs.length) {   // ほかの注文も「届いた」・0円・この納品書にまとめて入っている。取り消すときに、もとにもどせるように記録する
@@ -929,7 +1085,7 @@ export function openImport({ sups, getOrders, me }) {
           used.add(c);
           (gr.cards || []).forEach(x => used.add(x));
           gr.saved = true;
-          gr.savedText = `${o.supplierName}・${o.chuban}${np ? "（届いたにしました）" : `・${yen(sumOf(gr))}円`}${gr.withText || ""}`;
+          gr.savedText = `${o.supplierName}・${o.chuban}${np ? (pickText ? `（${pickText}）` : "（届いたにしました）") : `・${yen(sumOf(gr))}円${pickText ? `（${pickText}）` : ""}`}${gr.withText || ""}`;
         } catch (ex) {
           gr.err = errorText(ex);
         }
@@ -939,7 +1095,7 @@ export function openImport({ sups, getOrders, me }) {
       // 取りこみの記録（まとめて取り消すときに使う）
       if (items.length) {
         const files = [...used].map(c => {
-          const f = { name: c.name.slice(0, 200), kind: c.table ? (c.name === "はりつけた表" ? "paste" : "table") : "scan" };
+          const f = { name: c.name.slice(0, 200), kind: c.hand ? "paste" : c.table ? (c.name === "はりつけた表" ? "paste" : "table") : "scan" };   // 手で入れた納品書は、はりつけた表と同じ（スキャンなし）
           if (c.scanPath) f.scan = c.scanPath;
           return f;
         });
@@ -1035,11 +1191,22 @@ export function openImport({ sups, getOrders, me }) {
         }
         if (it.npId) upd[`${base}/npSlips/${it.npId}`] = null;   // 金額のない紙（11/4）
         const npRest = npSlipsOf(o).filter(([pid]) => pid !== it.npId);
+        // この紙で品物ごとに「届いた」にした記録（12/11）も消す
+        const gotRest = { ...(o.got || {}) }, gotSids = [it.slipId, it.npId].filter(Boolean);
+        let byPaper = false;
+        for (const [gid, g] of Object.entries(o.got || {})) {
+          if (g && g.sid && gotSids.includes(g.sid)) { upd[`${base}/got/${gid}`] = null; delete gotRest[gid]; byPaper = true; }
+          else if (g && g.ps && gotSids.includes(g.ps)) upd[`${base}/got/${gid}/ps`] = null;   // 「届いた」を押してあった品物に、あとからつけた紙（12/12）：つけたのだけ外す
+        }
+        // この取りこみで取り消した品物（12/12）は、もどす（まだ同じわけで取り消しのままの品物だけ）
+        const back = it.created ? [] : uncancelUpd(upd, o, it.cx, me, "取りこみを取り消した");
+        const linesRest = back.length ? Object.fromEntries(Object.entries(o.lines || {}).map(([k, l]) => [k, back.includes(k) ? { ...l, cx: null } : l])) : o.lines;
         if (it.created) {
           upd[`${base}/status`] = "cancelled";
           upd[`${base}/cancelledAt`] = serverTimestamp();
           upd[`${base}/cancelledBy`] = me.name;
-        } else if (it.arrived && o.status === "arrived" && (!rest.length && !npRest.length || isKakou(o) && !partOf({ ...o, slips: Object.fromEntries(rest), npSlips: Object.fromEntries(npRest) }).done)) {   // 加工品は、のこりの紙でそろわなければ「まだ」に（11/19）
+        } else if (o.status === "arrived" && (it.arrived && (!rest.length && !npRest.length || isKakou(o) && !partOf({ ...o, slips: Object.fromEntries(rest), npSlips: Object.fromEntries(npRest) }).done)
+          || (byPaper || back.length) && !partOf({ ...o, got: gotRest, lines: linesRest }).done)) {   // 加工品は、のこりの紙でそろわなければ「まだ」に（11/19）・品物ごとに「届いた」にした注文も（12/11）・取り消しをもどした注文も（12/12）
           upd[`${base}/status`] = "wait";
           upd[`${base}/arrivedAt`] = null;
           upd[`${base}/arrivedBy`] = null;
@@ -1086,10 +1253,11 @@ export function openImport({ sups, getOrders, me }) {
       document.body.appendChild(d);
     }
     render();
+    if (hand) addHand();
   }, {
     side: true, onClose: () => { if (stopJobs) stopJobs(); if (closeLog) closeLog(); },
     // まだ入れていない納品書（読んでいるもの・「入れない」でない読んだもの）や、はりつけた表があれば、閉じる前に聞く（11/2）
-    guard: () => cards.some(c => c.status === "reading" || c.groups.some(gr => !gr.saved && gr.dest !== "skip")) || !!(document.querySelector("#impPaste") || {}).value,
-    guardText: "まだ入れていない納品書があります。閉じると、読みとったものが消えます。閉じますか？",
+    guard: () => cards.some(c => c.status === "reading" || c.groups.some(gr => !gr.saved && gr.dest !== "skip" && !blankHand(gr))) || !!(document.querySelector("#impPaste") || {}).value,
+    guardText: "まだ入れていない納品書があります。閉じると、読みとったもの・手で書いたものが消えます。閉じますか？",
   });
 }

@@ -376,7 +376,7 @@ function cardHTML(o) {
       <div class="card-head"><span class="kouji"><span class="chuban">${esc(o.chuban)}</span><span class="kenmei">${esc(zenkana(o.kenmei || ""))}</span></span>
         ${mk ? "" : `<span class="ochip${solid ? " solid" : ""}">${chip}</span>`}</div>
       ${azOf(o) && !cx ? '<span class="bigaz">預かりから</span>' : ""}
-      <div class="items">${esc(Object.values(o.lines || {}).map(lineText).join("\n"))}</div>
+      <div class="items">${esc(Object.values(o.lines || {}).map(l => lineText(l) + (l.cx ? "（取り消し）" : "")).join("\n"))}</div>
       <dl class="meta">
         <div><dt>希望日</dt><dd>${esc(kibouOrder(o.kibou))}</dd></div>
         ${o.deliverDate && !cx ? `<div><dt>届ける日</dt><dd>${esc(kibouText(o.deliverDate))}</dd></div>` : ""}
@@ -553,10 +553,12 @@ function hv(o, f, fmt = v => v ?? "") {
 }
 /** 品物の1行（直していれば、直したところだけ「前 → 後」） */
 function lineHTML(l, p) {
-  if (!p) return esc(lineText(l));
+  if (!p) return esc(lineText(l)) + (l.cx ? cxTag : "");
   const spec = "spec" in p && p.spec !== l.spec ? chgHTML(p.spec, l.spec) : esc(l.spec);
   const note = "note" in p && (p.note || "") !== (l.note || "") ? " " + chgHTML(p.note, l.note) : l.note ? " " + esc(l.note) : "";
   const oq = "qty" in p ? p.qty : l.qty, ou = "unit" in p ? p.unit : l.unit;
   const qty = Number(oq) !== Number(l.qty) || ou !== l.unit ? chgHTML(fmtQty(oq) + ou, fmtQty(l.qty) + l.unit) : esc(fmtQty(l.qty) + l.unit);
-  return `${spec}${note}　×${qty}`;
+  return `${spec}${note}　×${qty}${l.cx ? cxTag : ""}`;
 }
+/** 事務所が品物を取り消した（12/11。品物ごとの取り消し） */
+const cxTag = ' <span class="tag">取り消し</span>';

@@ -417,6 +417,29 @@ ul.plain{margin:0;padding-left:1.2em}
 .a-amt{text-align:right;font-weight:700}
 .atotal{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;font-weight:800}
 .atotal .yen-in{width:170px}
+/* 納品書の欄で品物をえらぶ（12/12 ③）：チェック（この納品書にのっている）・届いた数・のっていない品物は「まだのまま」「取り消す」 */
+.arow.pk{border-top:1px solid var(--line);padding-top:8px;grid-template-columns:24px repeat(3,minmax(0,1fr)) minmax(84px,1fr);align-items:end}
+.arow.pk .a-spec{grid-column:1/-1}
+.arow.pk > :nth-child(2){grid-column-start:2}
+.arow.pk .a-lab{display:block}
+.arow.pk .a-amt{align-self:center}
+.arow.pk .a-amt:not(:empty)::before{content:"金額　";font-size:12px;font-weight:400;color:var(--muted)}
+.arows:has(.arow.pk) .arow.head{display:none}
+.a-ck{display:flex;gap:10px;align-items:flex-start;cursor:pointer;min-height:32px;font-weight:700}
+.a-ck input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--amber)}
+.a-qty{display:flex;align-items:center;gap:6px;margin:6px 0 0 32px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.a-qty .inp{width:80px;min-height:40px}
+.a-offnote,.a-cxbox{display:none;margin:6px 0 0 32px;font-size:13px;font-weight:800;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.a-offnote{color:var(--amber)}
+.a-cxbox{color:var(--danger)}
+.a-cxbox .inp{width:auto;min-height:40px}
+.a-offnote .linkbtn,.a-cxbox .linkbtn{min-height:40px;font-size:13px}
+.arow.off .a-offnote{display:flex}
+.arow.off.cxp .a-offnote{display:none}
+.arow.off.cxp .a-cxbox{display:flex}
+.arow.off .a-qty,.arow.off .a-cell,.arow.off .a-amt{opacity:.35}
+.arow.off .a-ck span{color:var(--muted)}
+.arow.cxp .a-ck span{text-decoration:line-through}
 .big-money{font-family:var(--f-num);font-size:26px}
 .afile{align-items:center;flex-wrap:wrap}
 .qorder{border-top:1px dashed var(--line);padding-top:10px}
@@ -711,6 +734,33 @@ ul.plain{margin:0;padding-left:1.2em}
 .pr-learn{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin-top:4px}
 .pr-learn input{width:18px;height:18px;flex:none}
 @media (max-width:640px){.pr-pair{grid-template-columns:1fr}}
+/* 取りこみ：この納品書で届いた品物（12/12 ③）。チェックした品物だけ「届いた」・のっていない品物は「まだ」のまま・その場で取り消す */
+.lp-box{border:1px solid var(--blue);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.lp-box h5{margin:0;font-size:15px}
+.lp-row{border-top:1px solid var(--line);padding-top:6px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.lp-ck{display:flex;gap:10px;align-items:flex-start;cursor:pointer;min-height:32px;overflow-wrap:anywhere}
+.lp-ck input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--amber)}
+.lp-sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-left:32px;font-size:13px;color:var(--muted)}
+.lp-sub .inp{width:80px;min-height:40px}
+.lp-sub select.inp{width:auto}
+.lp-sub .linkbtn{min-height:40px;font-size:13px}
+.lp-sub.w{color:var(--amber);font-weight:800}
+.lp-sub.cx{color:var(--danger);font-weight:800}
+.lp-from{flex-basis:100%;font-size:12px}
+.lp-row.off .lp-ck span{color:var(--muted)}
+.lp-row.cxp .lp-ck span{text-decoration:line-through}
+.lp-row.a .lp-ck{cursor:default;opacity:.75}
+.lp-sum{margin:2px 0 0;font-weight:800;color:var(--blue)}
+/* いっしょに来た紙（送り状・手配連絡表）の番号（12/12 ②）。取りこみで同じ番号の納品書が来たら「合いました」 */
+.pp-box{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.pp-lab{font-weight:700;font-size:14px}
+.pp-lab small{font-weight:400;color:var(--muted);margin-left:2px}
+.pp-in{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pp-in .pick button{min-height:44px;font-size:14px;padding:6px 12px}
+.pp-in .inp{width:200px;max-width:100%;min-height:44px}
+.pp-more{margin-top:8px}
+.pp-more summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:700;min-height:40px;display:flex;align-items:center}
+.ok-line{margin:4px 0 0;padding:8px 10px;border-radius:8px;border:1px solid var(--blue);font-weight:800;font-size:14px;color:var(--blue)}
 /* 加工品が何回かに分けて届く（11/19） */
 .ocard.mark-part{--mk:var(--blue);border-left:8px solid var(--mk);border-top-color:var(--mk)}
 .ocard.mark-part .bigmark{color:var(--bg)}
@@ -994,6 +1044,12 @@ ul.plain{margin:0;padding-left:1.2em}
 .imp-row .hint.warn{margin:0;font-size:13px}
 @media (max-width:900px){.imp-card{grid-template-columns:1fr}}
 .imp-card.table{grid-template-columns:1fr}
+/* 納品書を手で入れる（12/12 ④）：取りこみの画面に、空の納品書を1枚 */
+.imp-card.hand{grid-template-columns:1fr;border-color:var(--amber)}
+.imp-hand-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:15px}
+.imp-card.hand .imp-hand-h+.hint{margin:4px 0 8px}
+.imp-radd{min-height:44px;margin:2px 0 6px}
+.imp-hand-add{margin:4px 0 8px}
 .imp-log{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
 .imp-log:last-child{border-bottom:0}
 .imp-log .btn{align-self:flex-start}
@@ -1098,3 +1154,51 @@ ul.plain{margin:0;padding-left:1.2em}
 .kjl .q small{font-family:inherit;font-size:12px;font-weight:700;margin-left:1px}
 .kjl .st{grid-column:1/-1;font-size:13px;font-weight:800}
 .kjl li.dim{opacity:.55}
+.kjl li.cx .kt{text-decoration:line-through}   /* 事務所が品物を取り消した（12/11） */
+/* 品物ごとの「届いた／まだ／取り消し」（12/11 野村さん。見本 docs/mihon/nouhin-hinmono-mihon.html） */
+.hnl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.hnl > li{border-top:1px solid var(--line);padding:9px 0;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:2px 8px;align-items:start}
+.hnl > li:first-child{border-top:0}
+.hnl .ic{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:800;margin-top:1px}
+.hnl .ic.a{background:var(--blue);color:var(--bg)}
+.hnl .ic.w{border:2px solid var(--amber);color:var(--amber)}
+.hnl .ic.hcx{background:var(--line);color:var(--muted)}
+.hnl .sp{font-weight:700;overflow-wrap:anywhere}
+.hnl .qy{font-family:var(--f-num);font-weight:600;font-size:16px;white-space:nowrap;text-align:right}
+.hnl .qy small{font-family:inherit;font-size:12px;font-weight:700;margin-left:1px}
+.hnl .sx{grid-column:2/-1;font-size:13px;font-weight:800;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.hnl .sx.a{color:var(--blue)}
+.hnl .sx.w{color:var(--amber)}
+.hnl .sx.hcx,.hnl .sx.memo{color:var(--muted)}
+.hnl .sx.memo{font-weight:700}
+.hnl .sx .linkbtn{min-height:32px;font-size:13px}
+.hnl li.hs-x .sp{color:var(--muted);text-decoration:line-through}
+.hnl .acts{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.hnl .acts .btn{min-height:44px;padding:6px 14px;font-size:14px}
+.hnl .acts .linkbtn{min-height:44px;font-size:13.5px}
+.hnl .hn-az{grid-column:2/-1}
+.late-tag{display:inline-block;font-size:12px;font-weight:800;color:var(--on-amber);background:var(--amber-btn);border-radius:4px;padding:0 6px}
+.hbox{grid-column:2/-1;border:1px solid var(--amber);border-radius:10px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.hbox.red{border-color:var(--danger)}
+.hbox b.q{font-size:15px}
+.hbox .pick{flex-wrap:wrap}
+.hbox .pick button{min-height:44px;font-size:14px;padding:6px 12px}
+.hbox .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hbox .inp.sm{max-width:9em}
+.prog{display:flex;align-items:center;gap:10px;font-weight:800}
+.prog .bar{flex:1;height:10px;border-radius:5px;background:var(--line);overflow:hidden;max-width:220px}
+.prog .bar i{display:block;height:100%;background:var(--blue)}
+.dlg{border:2px solid var(--amber);border-radius:12px;background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.dlg h4{margin:0;font-size:17px}
+.dlg .ck{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:2px 6px;align-items:center;min-height:48px;border-top:1px solid var(--line);padding:4px 0;cursor:pointer}
+.dlg .ck input{width:22px;height:22px}
+.dlg .ck .sp{font-weight:700;overflow-wrap:anywhere}
+.dlg .ck .qy{font-family:var(--f-num);font-weight:600}
+.dlg .ck.off .sp,.dlg .ck.off .qy{color:var(--muted)}
+.dlg .ck .hn-sub{grid-column:2/-1;font-size:12.5px;color:var(--muted)}
+.dlg .tdq{display:flex;align-items:center;gap:8px;padding:0 0 6px 34px;font-size:14px}
+.dlg .tdq .inp{width:6em;text-align:right}
+.dlg .tdq[hidden]{display:none}
+.card-mada{margin:0;font-size:13px;color:var(--amber);font-weight:700}
+.card-mada b{color:var(--fg)}
+.items .cxl{color:var(--muted);text-decoration:line-through}

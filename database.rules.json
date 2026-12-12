@@ -496,6 +496,7 @@
                   "$other": { ".validate": false }
                 }
               },
+              "cx": { "$l": { ".validate": "$l.length <= 40 && newData.isString() && newData.val().matches(/^(nai|cancel|other)$/)" } },
               "$other": { ".validate": false }
             }
           },
@@ -776,6 +777,10 @@
               "date": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)" },
               "by": { ".validate": "newData.isString() && newData.val().length <= 40" },
               "at": { ".validate": "newData.isNumber()" },
+              "sid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "ps": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "no": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
+              "paper": { ".validate": "newData.isString() && newData.val().matches(/^(okuri|tehai)$/)" },
               "$other": { ".validate": false }
             }
           },
@@ -807,6 +812,12 @@
               "azkDone": { ".validate": "data.val() == true && newData.val() == true" },
               "zk": { ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 61" },
               "zkDone": { ".validate": "newData.val() == true" },
+              "cx": { ".validate": "newData.isString() && newData.val().matches(/^(nai|cancel|other)$/)" },
+              "cxAt": { ".validate": "newData.isNumber()" },
+              "cxBy": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "wt": { ".validate": "newData.isString() && newData.val().matches(/^(late|nyuka|yose)$/)" },
+              "wday": { ".validate": "newData.isString() && newData.val().length <= 20" },
+              "wmemo": { ".validate": "newData.isString() && newData.val().length <= 200" },
               "$other": { ".validate": false }
             }
           },

@@ -44,7 +44,7 @@ export function orderText(o, info = {}, { footer = false } = {}) {
   L.push(`注文先　${o.supplierName}　${o.to || "御中"}`, "");
   L.push(`工事件名　${zenkana(o.kenmei || "")}`);
   L.push(`注文番号　${o.chuban}`, "");
-  L.push("品名", ...linesArr(o).map(l => lineText(l) + azkText(l)));   // 預かりから（11/2）は「（預かりより）」
+  L.push("品名", ...linesArr(o).map(l => lineText(l) + azkText(l) + (l.cx ? "　（取り消し）" : "")));   // 品物ごとの取り消し（12/11）   // 預かりから（11/2）は「（預かりより）」
   const at = attachOf(o.lines);
   at.links.forEach(h => L.push("参考：" + h));
   if (at.photos.length) L.push("※品物の写真を別に送ります");
@@ -203,7 +203,8 @@ export function rowLineOf(o, key, r) {
   if (isKakou(o) && ids.length === 1 && r.qty != null && !NOT_ITEM.test(String(r.spec || "")) && !(Number(r.amount) < 0 && Number(r.qty) > 0)) return ids[0];
   return "";
 }
-/** 届いた記録 [{ date, lid, qty, src, sid?, gid? }]（日付の順） */
+/** 届いた記録 [{ date, lid, qty, src, sid?, gid?, at? }]（日付の順）
+ *  加工品は、納品書の明細の行でも数える（11/19 から）。ほかの注文は「届いた」の記録（got）だけで数える（12/11。数の単位が納品書とちがうことがあるため） */
 export function gotList(o) {
   const out = [];
   const rowsOf = (list, label) => {
@@ -212,15 +213,17 @@ export function gotList(o) {
       if (lid && r.qty != null) out.push({ date: s.date || "", lid, qty: Number(r.qty) || 0, src: `${label}${s.no ? " No." + s.no : ""}`, sid });
     }
   };
-  rowsOf(slipsOf(o), "納品書");
-  rowsOf(npSlipsOf(o), "金額のない紙");
-  for (const [gid, g] of Object.entries(o.got || {})) if (g && (o.lines || {})[g.line]) out.push({ date: g.date || "", lid: g.line, qty: Number(g.qty) || 0, src: `「届いた」で入れた${g.by ? "（" + g.by + "）" : ""}`, gid });
+  if (isKakou(o)) {
+    rowsOf(slipsOf(o), "納品書");
+    rowsOf(npSlipsOf(o), "金額のない紙");
+  }
+  for (const [gid, g] of Object.entries(o.got || {})) if (g && (o.lines || {})[g.line]) out.push({ date: g.date || "", lid: g.line, qty: Number(g.qty) || 0, src: g.sid || g.ps ? gotPaperText(o, g.sid || g.ps) : g.no ? `${PAPER_KIND[g.paper] || "伝票"} No.${g.no}` : `「届いた」で入れた${g.by ? "（" + g.by + "）" : ""}`, gid, at: g.at, ...(g.sid ? { sid: g.sid } : {}), ...(g.ps ? { ps: g.ps } : {}), ...(g.no ? { no: g.no } : {}) });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
-/** 品物ごとの、注文の数と届いた数 → { per: [{ lid, spec, unit, want, got }], want, got, any, done } */
+/** 品物ごとの、注文の数と届いた数 → { per: [{ lid, spec, unit, want, got }], want, got, any, done }（取り消した品物は入れない。12/11） */
 export function partOf(o) {
   const list = gotList(o);
-  const per = Object.entries(o.lines || {}).map(([lid, l]) => ({ lid, spec: l.spec, unit: l.unit || "", want: Number(l.qty) || 0, got: list.filter(x => x.lid === lid).reduce((t, x) => t + x.qty, 0) }));
+  const per = Object.entries(o.lines || {}).filter(([, l]) => l && !l.cx).map(([lid, l]) => ({ lid, spec: l.spec, unit: l.unit || "", want: Number(l.qty) || 0, got: list.filter(x => x.lid === lid).reduce((t, x) => t + x.qty, 0) }));
   const want = per.reduce((t, p) => t + p.want, 0), got = per.reduce((t, p) => t + Math.max(0, p.got), 0);
   return { per, want, got, any: got > 0, done: per.length > 0 && per.every(p => p.got >= p.want) };
 }
@@ -234,19 +237,217 @@ function arriveOnPaper(o, kind, id, paper) {
   const counted = Object.entries(paper.rows || {}).some(([k, r]) => rowLineOf(next, k, r));
   return !counted || partOf(next).done;   // 数えられない紙（品名がちがう・送料だけ など）は、前と同じに「届いた」
 }
-/** 「届いた」を押して、何個か入れる（加工品の一部届いた）。entries = [{ line, qty }]。全部そろったら「届いた」 */
-export async function markGot(o, entries, me) {
+/** 「届いた」を押して、何個か入れる（加工品の一部届いた。12/11 から全部の注文）。entries = [{ line, qty }]。全部そろったら「届いた」 */
+export async function markGot(o, entries, me, paper = null) {
   const base = `zairyo/orders/${o.id}`, upd = {}, got = { ...(o.got || {}) };
+  // いっしょに来た紙（12/12 ②）：送り状・手配連絡表の伝票番号。あとで同じ番号の納品書を取りこむと、この注文に入る
+  const pp = paper && String(paper.no || "").trim() ? { no: String(paper.no).trim().slice(0, 40), paper: PAPER_KIND[paper.paper] ? paper.paper : "okuri" } : {};
   for (const e of entries) {
-    if (!(o.lines || {})[e.line] || !(Number(e.qty) > 0)) continue;
+    const l = (o.lines || {})[e.line];
+    if (!l || l.cx || !(Number(e.qty) > 0)) continue;
     const k = push(ref(db, `${base}/got`)).key;
-    got[k] = upd[`${base}/got/${k}`] = { line: e.line, qty: Number(e.qty), date: ymdLocal(), by: (me.name || "事務所").slice(0, 40), at: serverTimestamp() };
+    got[k] = upd[`${base}/got/${k}`] = { line: e.line, qty: Number(e.qty), date: ymdLocal(), by: (me.name || "事務所").slice(0, 40), at: serverTimestamp(), ...pp };
   }
   const done = partOf({ ...o, got }).done;
   if (done && o.status === "wait") Object.assign(upd, { [`${base}/status`]: "arrived", [`${base}/arrivedAt`]: serverTimestamp(), [`${base}/arrivedBy`]: me.name });
   await update(ref(db), upd);
   return { done };
 }
+
+/* ---------- 品物ごとの「届いた／まだ／取り消し」（12/11 野村さん・事務員さん「丸棒・平板は来たのにメッシュはまだ」） ----------
+   - 品物ごと lines/{品物}：cx（取り消しのわけ nai・cancel・other）・cxAt・cxBy／wt（まだのわけ late・nyuka・yose）・wday（いつごろ）・wmemo（事務所だけのメモ）
+   - 届いたの記録 got/{g}（加工品と同じ形 line・qty・date・by・at。納品書から入ったときは sid＝その納品書の番号）。届いた数は got で数える
+   - 注文の status は前と同じ意味：取り消していない品物が全部届いたら arrived。台帳・小川P請求は直さなくてよい
+   - 最後の1品の取り消しは、注文の取り消し（cancelOrder。品物は依頼にもどる）。品物ごとの取り消しで status が cancelled にはならない
+   - 品物ごとに「届いた」を入れはじめた注文（perLine）は、納品書を入れても、のっている品物だけ「届いた」 */
+export const CX_WHY = { nai: "品物がない（材料屋にない）", cancel: "キャンセル（いらなくなった）", other: "そのほか" };
+/** いっしょに来た紙の種類（12/12 ②。got/{g}/paper） */
+export const PAPER_KIND = { okuri: "送り状", tehai: "手配連絡表" };
+/** 伝票番号をくらべるときの形（全角→半角・大文字・数字と英字だけ。「26-078102」と「26078102」は同じ） */
+export const gotNoKey = s => String(s || "").normalize("NFKC").toUpperCase().replace(/[^0-9A-Z]/g, "");
+/** 「届いた」で入れた伝票番号が no と同じで、まだ納品書がついていない届いたの記録 [[g, got], …]（12/12 ②） */
+export const gotNoMatch = (o, no) => { const k = gotNoKey(no); return k ? Object.entries((o && o.got) || {}).filter(([, g]) => g && g.no && !g.sid && !g.ps && gotNoKey(g.no) === k) : []; };
+export const WAIT_WHY = { late: "納期おくれ", nyuka: "入荷待ち", yose: "メーカー取り寄せ" };
+export const WDAY_MAX = 20, WMEMO_MAX = 200;
+/** まだのわけの短い字（「納期おくれ 12/18ごろ」。なければ ""）。現場の「工事で見る」にも出す（wmemo は出さない） */
+export const waitText = l => (l ? [WAIT_WHY[l.wt] || "", String(l.wday || "").trim()].filter(Boolean).join(" ") : "");
+/** 紙の短い名前（got の sid から。「納品書 No.123」） */
+function gotPaperText(o, sid) {
+  const s = (o.slips || {})[sid], p = (o.npSlips || {})[sid];
+  return s ? `納品書${s.no ? " No." + s.no : ""}` : p ? `金額のない紙${p.no ? " No." + p.no : ""}` : "納品書";
+}
+/** 品物ごとのようす [{ lid, l, want, got, st, day, at }]（注文の品物の順）
+ *  st：a＝届いた・p＝一部届いた・w＝まだ・x＝取り消し（一部届いてから「のこりを取り消す」は a で cxRest）。day＝届いた日 YYYY-MM-DD・at＝届いた時刻・paper＝さいごに届いた紙（「納品書 No.…」。紙からでなければ ""） */
+export function lineStates(o) {
+  const list = gotList(o), whole = o.status === "arrived" || o.status === "billed";
+  return Object.entries(o.lines || {}).filter(([, l]) => l).map(([lid, l]) => {
+    const mine = list.filter(x => x.lid === lid), want = Number(l.qty) || 0, got = mine.reduce((t, x) => t + x.qty, 0);
+    const last = mine[mine.length - 1] || null, day = last ? last.date : "", at = Math.max(0, ...mine.map(x => Number(x.at) || 0)) || null, paper = last && (last.sid || last.ps || last.no) ? last.src : "";
+    if (l.cx) return got > 0 ? { lid, l, want, got, st: "a", cxRest: true, day, at, paper } : { lid, l, want, got, st: "x" };
+    if (whole) return { lid, l, want, got, st: "a", day, at: at || o.arrivedAt || null, paper };
+    return { lid, l, want, got, st: got >= want && want > 0 ? "a" : got > 0 ? "p" : "w", day, at, paper };
+  });
+}
+/** 品物ごとのようすの数 → { n（取り消していない品物）, a（届いた）, x（取り消し）, rest（まだ・一部の品物 [lineStates の形]）, part（一部だけ届いた） } */
+export function lineCount(o) {
+  const ls = lineStates(o), live = ls.filter(x => x.st !== "x"), a = live.filter(x => x.st === "a").length;
+  const rest = live.filter(x => x.st !== "a");
+  return { n: live.length, a, x: ls.length - live.length, rest, part: o.status === "wait" && rest.length > 0 && (a > 0 || rest.some(x => x.st === "p")) };
+}
+const logUpd = (upd, o, me, what) => { upd[`zairyo/orders/${o.id}/log/${push(ref(db, `zairyo/orders/${o.id}/log`)).key}`] = { at: serverTimestamp(), by: (me.name || "事務所").slice(0, 40), what: what.slice(0, 2000) }; };
+/** 届いた・まだの書きこみを upd に足す（next＝書いたあとの注文）。全部そろったら「届いた」・そろわなくなったら「まだ」。そろったら true */
+function settleUpd(o, next, upd, me) {
+  const b = `zairyo/orders/${o.id}`, done = partOf(next).done;
+  if (done && o.status === "wait") Object.assign(upd, { [`${b}/status`]: "arrived", [`${b}/arrivedAt`]: serverTimestamp(), [`${b}/arrivedBy`]: me.name });
+  if (!done && o.status === "arrived") Object.assign(upd, { [`${b}/status`]: "wait", [`${b}/arrivedAt`]: null, [`${b}/arrivedBy`]: null });
+  return done;
+}
+/** 「届いた」になっている注文（「届いた」を押しただけで got がない）を、品物ごとの記録にする。except の品物はのぞく。書いたあとの got を返す */
+function wholeToGot(o, upd, except) {
+  const b = `zairyo/orders/${o.id}`, got = { ...(o.got || {}) };
+  if (o.status !== "arrived" || isKakou(o)) return got;
+  const date = o.arrivedAt ? ymdOfTime(o.arrivedAt) : ymdLocal();
+  for (const p of partOf(o).per) {
+    if (p.lid === except || p.got >= p.want) continue;
+    const k = push(ref(db, `${b}/got`)).key;
+    got[k] = upd[`${b}/got/${k}`] = { line: p.lid, qty: p.want - p.got, date, by: String(o.arrivedBy || "事務所").slice(0, 40), at: Number(o.arrivedAt) || Date.now() };
+  }
+  return got;
+}
+/** 品物を1つ取り消す。why＝nai・cancel・other。のこりが全部届いていたら「届いた」になる */
+export async function cancelLine(o, lid, why, me) {
+  const l = (o.lines || {})[lid];
+  if (!l || l.cx || !CX_WHY[why] || o.status !== "wait") throw new Error("取り消す品物が見つかりません");
+  if (Object.values(o.lines || {}).filter(x => x && !x.cx).length < 2) throw new Error("のこり1品です。下の「注文を取り消す」で取り消してください");
+  const b = `zairyo/orders/${o.id}`, upd = { [`${b}/lines/${lid}/cx`]: why, [`${b}/lines/${lid}/cxAt`]: serverTimestamp(), [`${b}/lines/${lid}/cxBy`]: (me.name || "事務所").slice(0, 40) };
+  logUpd(upd, o, me, `品物を取り消した：${l.spec}（${CX_WHY[why]}）`);
+  if (o.supState) upd[`${b}/supEditedAt`] = serverTimestamp();   // 材料屋のアプリに「事務所が直しました」
+  const done = settleUpd(o, { ...o, lines: { ...o.lines, [lid]: { ...l, cx: why } } }, upd, me);
+  await update(ref(db), upd);
+  return { done };
+}
+/** 取り消した品物をもどす（「まだ」になる。注文が「届いた」なら「まだ」にもどる） */
+export async function uncancelLine(o, lid, me) {
+  const l = (o.lines || {})[lid];
+  if (!l || !l.cx) return { done: false };
+  const b = `zairyo/orders/${o.id}`, upd = { [`${b}/lines/${lid}/cx`]: null, [`${b}/lines/${lid}/cxAt`]: null, [`${b}/lines/${lid}/cxBy`]: null };
+  logUpd(upd, o, me, `取り消した品物をもどした：${l.spec}`);
+  if (o.supState) upd[`${b}/supEditedAt`] = serverTimestamp();
+  const got = wholeToGot(o, upd, lid), nl = { ...l };
+  delete nl.cx;
+  const done = settleUpd(o, { ...o, got, lines: { ...o.lines, [lid]: nl } }, upd, me);
+  await update(ref(db), upd);
+  return { done };
+}
+/** 届いた品物を「まだ」にもどす（届いたの記録を消す。納品書から入った記録も）。注文が「届いた」なら「まだ」にもどる */
+export async function unGotLine(o, lid, me) {
+  const l = (o.lines || {})[lid];
+  if (!l) return;
+  const b = `zairyo/orders/${o.id}`, upd = {}, got = wholeToGot(o, upd, lid);
+  for (const [gid, g] of Object.entries(got)) if (g && g.line === lid) { delete got[gid]; upd[`${b}/got/${gid}`] = null; }
+  logUpd(upd, o, me, `届いた品物を「まだ」にもどした：${l.spec}`);
+  settleUpd(o, { ...o, got }, upd, me);
+  await update(ref(db), upd);
+}
+/** まだの品物にひとことメモ。w = { wt（late・nyuka・yose・""）, wday, wmemo } */
+export async function setLineWait(o, lid, w, me) {
+  const l = (o.lines || {})[lid];
+  if (!l) return;
+  const b = `zairyo/orders/${o.id}/lines/${lid}`, wt = WAIT_WHY[w.wt] ? w.wt : null;
+  const wday = String(w.wday || "").trim().slice(0, WDAY_MAX) || null, wmemo = String(w.wmemo || "").trim().slice(0, WMEMO_MAX) || null;
+  const upd = { [`${b}/wt`]: wt, [`${b}/wday`]: wday, [`${b}/wmemo`]: wmemo };
+  logUpd(upd, o, me, wt || wday || wmemo ? `まだのわけ：${l.spec}（${[WAIT_WHY[wt] || "", wday || "", wmemo || ""].filter(Boolean).join("・")}）` : `まだのわけを消した：${l.spec}`);
+  await update(ref(db), upd);
+}
+/** 紙（納品書・金額のない紙）にのっている品物：行の line・行の番号＝品物の番号・品名が合う品物（取り消していない品物から1つだけ合うとき） */
+export function paperLines(o, paper) {
+  const ls = o.lines || {}, out = new Set();
+  const open = Object.entries(ls).filter(([, l]) => l && !l.cx).map(([lid]) => lid);
+  for (const [k, r] of Object.entries((paper && paper.rows) || {})) {
+    if (!r || NOT_ITEM.test(String(r.spec || "")) || Number(r.amount) < 0 || r.ord === false) continue;
+    if (r.line && ls[r.line]) { out.add(r.line); continue; }
+    if (ls[k]) { out.add(k); continue; }
+    const hits = open.filter(lid => !out.has(lid) && likeItem(ls[lid].spec, r.spec));
+    if (hits.length === 1) out.add(hits[0]);
+  }
+  return [...out].filter(lid => ls[lid] && !ls[lid].cx);
+}
+/** 品物ごとに「届いた」を入れはじめた注文か（「届いた…」で一部だけ入れた・品物を「まだ」にもどした など。加工品はのぞく） */
+export const perLine = o => !!o && !isKakou(o) && o.status === "wait" && Object.values(o.got || {}).some(Boolean);
+/** 紙を入れたときの、品物ごとの「届いた」の書きこみ。lines＝のっている品物（[品物id] か、{ 品物id: 届いた数 }（12/12 納品書の欄のチェック）。なければ紙から読む）。
+ *  届いた数がなければ、のこり全部。のこりより多くは入れない。そろったら true */
+function paperGotUpd(o, kind, id, paper, upd, me, lines) {
+  const b = `zairyo/orders/${o.id}`, got = { ...(o.got || {}) }, pt = partOf(o);
+  const pick = lines && !Array.isArray(lines) ? lines : Object.fromEntries((lines || paperLines(o, paper)).map(lid => [lid, null]));
+  const byNo = gotNoMatch(o, paper && paper.no);   // 伝票番号が同じ「届いた」（送り状・手配連絡表。12/12 ②）
+  for (const [lid, q] of Object.entries(pick)) {
+    const p = pt.per.find(x => x.lid === lid);
+    if (!p) continue;
+    const mine = byNo.filter(([, g]) => g.line === lid);
+    if (mine.length) {   // その「届いた」に、この紙をつける。届いた数が書いてなければ、それだけ（のこりは「まだ」のまま）
+      for (const [k, g] of mine) { got[k] = { ...g, ps: id }; upd[`${b}/got/${k}/ps`] = id; }
+      if (q == null || p.got >= p.want) continue;
+    } else if (p.got >= p.want) {   // もう「届いた」を押してあった品物：その「届いた」に、この紙をつける（12/12。次の納品書の欄で、もうチェックしない）
+      // sid ではなく ps（あとからついた紙）。紙を消したときは ps だけ消して、「届いた」を押した記録はのこす
+      for (const [k, g] of Object.entries(got)) if (g && g.line === lid && !g.sid && !g.ps) { got[k] = { ...g, ps: id }; upd[`${b}/got/${k}/ps`] = id; }
+      continue;
+    }
+    const qty = q == null ? p.want - p.got : Math.min(p.want - p.got, Number(q) || 0);
+    if (!(qty > 0)) continue;
+    const k = push(ref(db, `${b}/got`)).key;
+    got[k] = upd[`${b}/got/${k}`] = { line: lid, qty, date: /^\d{4}-\d{2}-\d{2}$/.test(paper.date || "") ? paper.date : ymdLocal(), by: (me.name || "事務所").slice(0, 40), at: serverTimestamp(), sid: id };
+  }
+  return settleUpd(o, { ...o, got, [kind]: { ...(o[kind] || {}), [id]: paper } }, upd, me);
+}
+/** 紙を入れたときの「届いた」の書きこみ（納品書・金額のない紙で同じ。12/12 addSlip から分けた）。そろったら true
+ *  cancel { 品物id: わけ }：先に取り消す（入れるときにいっしょに）。lines：のっている品物（paperGotUpd と同じ）
+ *  品物ごとの道：「まだ」で加工品でない注文で、品物ごとに入れはじめた（perLine）か、取り消しがあるか、lines がのこり全部でないとき。
+ *  そうでなければ今までどおり（紙を入れたら「届いた」。加工品は、全部そろうまで「まだ」） */
+function paperArriveUpd(o, kind, id, paper, upd, me, lines, cancel) {
+  const base = `zairyo/orders/${o.id}`;
+  let o2 = o;
+  const cxs = Object.entries(cancel || {}).filter(([lid, why]) => (o.lines || {})[lid] && !o.lines[lid].cx && CX_WHY[why] && !(lines && !Array.isArray(lines) && lines[lid] != null));
+  if (cxs.length) {
+    if (o.status !== "wait") throw new Error("「まだ」の注文でないので、品物を取り消せません");
+    const ls = { ...o.lines };
+    for (const [lid, why] of cxs) {
+      ls[lid] = { ...ls[lid], cx: why };
+      Object.assign(upd, { [`${base}/lines/${lid}/cx`]: why, [`${base}/lines/${lid}/cxAt`]: serverTimestamp(), [`${base}/lines/${lid}/cxBy`]: (me.name || "事務所").slice(0, 40) });
+      logUpd(upd, o, me, `品物を取り消した：${o.lines[lid].spec}（${CX_WHY[why]}・${paper && paper.imp ? "納品書の取りこみ" : "納品書を入れるとき"}）`);
+    }
+    if (!Object.values(ls).some(l => l && !l.cx)) throw new Error("全部の品物は取り消せません。「注文を取り消す」で取り消してください");
+    if (o.supState) upd[`${base}/supEditedAt`] = serverTimestamp();   // 材料屋のアプリに「事務所が直しました」
+    o2 = { ...o, lines: ls };
+  }
+  const pl = !isKakou(o2) && o2.status === "wait" && (perLine(o2) || cxs.length > 0 || (!!lines && !coversRest(o2, lines)));
+  const arrive = pl ? paperGotUpd(o2, kind, id, paper, upd, me, lines) : arriveOnPaper(o2, kind, id, paper);
+  if (!pl) for (const [k] of gotNoMatch(o2, paper && paper.no)) upd[`${base}/got/${k}/ps`] = id;   // 「届いた」になっている注文でも、同じ伝票番号の「届いた」に、この紙をつける（12/12 ②）
+  if (arrive && !pl) {
+    upd[`${base}/status`] = "arrived";
+    upd[`${base}/arrivedAt`] = serverTimestamp();
+    upd[`${base}/arrivedBy`] = me.name;
+  }
+  return arrive;
+}
+/** 取りこみを取り消すとき：そのとき取り消した品物をもどす書きこみ（まだ同じわけで取り消しのままの品物だけ。12/12）。もどした品物の番号を返す */
+export function uncancelUpd(upd, o, cx, me, why = "取りこみを取り消した") {
+  const base = `zairyo/orders/${o.id}`, back = [];
+  for (const [lid, w] of Object.entries(cx || {})) {
+    const l = (o.lines || {})[lid];
+    if (!l || l.cx !== w) continue;
+    Object.assign(upd, { [`${base}/lines/${lid}/cx`]: null, [`${base}/lines/${lid}/cxAt`]: null, [`${base}/lines/${lid}/cxBy`]: null });
+    logUpd(upd, o, me, `品物の取り消しをもどした：${l.spec}（${why}）`);
+    back.push(lid);
+  }
+  if (back.length && o.supState) upd[`${base}/supEditedAt`] = serverTimestamp();
+  return back;
+}
+/** { 品物id: 届いた数 } が、まだの品物のこり全部か（全部なら、今までと同じ書き方＝「届いた」だけにする） */
+function coversRest(o, lines) {
+  const m = Array.isArray(lines) ? Object.fromEntries(lines.map(lid => [lid, null])) : lines;   // [品物id] は、のこり全部
+  return partOf(o).per.every(p => p.got >= p.want || (p.lid in m && (m[p.lid] == null || Number(m[p.lid]) >= p.want - p.got)));
+}
+const ymdOfTime = t => { const d = new Date(Number(t) || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const ymdLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 /* ---------- 材料屋のアプリ（2回目・2-2。10/16 持ち主） ----------
@@ -283,7 +484,9 @@ export async function markSent(o, me) {
 
 /** 「材料がまだ届いていない」にもどす（届いたを押しまちがえたとき） */
 export async function backToWait(o) {
-  await update(ref(db, `zairyo/orders/${o.id}`), { status: "wait", arrivedAt: null, arrivedBy: null });
+  const upd = { status: "wait", arrivedAt: null, arrivedBy: null };
+  if (!isKakou(o)) for (const gid of Object.keys(o.got || {})) upd[`got/${gid}`] = null;   // 品物ごとの「届いた」も消す（12/11。加工品は前のまま）
+  await update(ref(db, `zairyo/orders/${o.id}`), upd);
 }
 
 /* ---------- お金（円・税抜） ---------- */
@@ -333,8 +536,10 @@ const logKey = o => push(ref(db, `zairyo/orders/${o.id}/log`)).key;
  *  まだ届いていない注文なら「届いた」にする。単価があれば単価の記録（/zairyo/prices）にも残す
  *  （取りこみのときは slip に scan（スキャンの置き場所）と imp（取りこみの番号）もつく）
  *  replace：消して置きかえる納品書の番号（手で入れた金額を、取りこんだ納品書に置きかえる。11/4）。その単価の記録も消す
+ *  lines：この納品書にのっている品物 { 品物id: 届いた数 }（12/12 事務所の納品書の欄のチェック）。のっていない品物は「まだ」のまま
+ *  cancel：いっしょに取り消す品物 { 品物id: わけ（nai・cancel・other） }（12/12 納品書の欄の「取り消す」）
  *  返り値：{ sid: 納品書の番号, priceIds: 単価の記録の番号, arrived: 「届いた」にしたか }（まとめて取り消すときに使う） */
-export async function addSlip(o, slip, me, { replace = [] } = {}) {
+export async function addSlip(o, slip, me, { replace = [], lines = null, cancel = null } = {}) {
   const sid = push(ref(db, `zairyo/orders/${o.id}/slips`)).key;
   const total = slipsOf(o).filter(([id]) => !replace.includes(id)).reduce((s, [, x]) => s + (Number(x.amount) || 0), 0) + (Number(slip.amount) || 0);
   const base = `zairyo/orders/${o.id}`;
@@ -352,12 +557,7 @@ export async function addSlip(o, slip, me, { replace = [] } = {}) {
       upd[`${base}/log/${logKey(o)}`] = { at: serverTimestamp(), by: me.name || "事務所", what: `手で入れた納品書の金額（${yen(old.amount)}円${old.date ? "・" + old.date : ""}）を、取りこんだ納品書${slip.no ? " No." + slip.no : ""}に置きかえた` };
     }
   }
-  const arrive = arriveOnPaper(o, "slips", sid, slip);   // 加工品は、全部そろうまで「まだ」（11/19）
-  if (arrive) {
-    upd[`${base}/status`] = "arrived";
-    upd[`${base}/arrivedAt`] = serverTimestamp();
-    upd[`${base}/arrivedBy`] = me.name;
-  }
+  const arrive = paperArriveUpd(o, "slips", sid, slip, upd, me, lines, cancel);
   const priceIds = [];
   for (const [lid, r] of Object.entries(slip.rows || {})) {
     if (!priceRow(r)) continue;   // 出精値引などのマイナスの行は、単価の記録にしない（11/10）
@@ -415,21 +615,19 @@ export function deliveredRows(o) {
   return papers.flatMap(([sid, s, np]) => Object.entries(s.rows || {}).map(([rid, r]) => ({ sid, rid, s, r, np, not: notInOrder(o, rid, r) })));
 }
 /** 金額のない紙を入れる。paper = {no?, date, rows:{r01:{spec, qty?, unit?, ord?}}, scan?, imp?}。まだ届いていない注文なら「届いた」にする */
-export async function addNpSlip(o, paper, me) {
+export async function addNpSlip(o, paper, me, { lines = null, cancel = null } = {}) {
   const id = push(ref(db, `zairyo/orders/${o.id}/npSlips`)).key, base = `zairyo/orders/${o.id}`;
   const upd = { [`${base}/npSlips/${id}`]: { ...paper, by: me.name, at: serverTimestamp() } };
-  const arrive = arriveOnPaper(o, "npSlips", id, paper);   // 加工品は、全部そろうまで「まだ」（11/19）
-  if (arrive) {
-    upd[`${base}/status`] = "arrived";
-    upd[`${base}/arrivedAt`] = serverTimestamp();
-    upd[`${base}/arrivedBy`] = me.name;
-  }
+  const arrive = paperArriveUpd(o, "npSlips", id, paper, upd, me, lines, cancel);   // 加工品は、全部そろうまで「まだ」（11/19）・品物ごと（12/11）・えらんだ品物だけ（12/12）
   await update(ref(db), upd);
   return { npId: id, arrived: arrive };
 }
 /** 金額のない紙を消す（「届いた」は、そのまま） */
 export async function removeNpSlip(o, id) {
-  await update(ref(db, `zairyo/orders/${o.id}`), { [`npSlips/${id}`]: null });
+  const upd = { [`npSlips/${id}`]: null };
+  if (o.status === "wait") for (const [gid, g] of Object.entries(o.got || {})) if (g && g.sid === id) upd[`got/${gid}`] = null;   // 12/11
+  for (const [gid, g] of Object.entries(o.got || {})) if (g && g.ps === id) upd[`got/${gid}/ps`] = null;   // あとからついた紙は、つけたのだけ外す（12/12）
+  await update(ref(db, `zairyo/orders/${o.id}`), upd);
 }
 /** 行の「注文にない」を決めなおす（ord：true＝注文の品物・false＝注文にない） */
 export async function setRowOrd(o, np, sid, rid, ord) {
@@ -570,10 +768,13 @@ export async function unWith(c) {
 /** 納品書を消す（入れまちがえたとき） */
 export async function removeSlip(o, sid) {
   const rest = slipsOf(o).filter(([id]) => id !== sid);
-  await update(ref(db, `zairyo/orders/${o.id}`), {
+  const upd = {
     [`slips/${sid}`]: null,
     nouhin: rest.length ? rest.reduce((s, [, x]) => s + (Number(x.amount) || 0), 0) : null,
-  });
+  };
+  if (o.status === "wait") for (const [gid, g] of Object.entries(o.got || {})) if (g && g.sid === sid) upd[`got/${gid}`] = null;   // その納品書で「届いた」にした品物は「まだ」に（12/11）
+  for (const [gid, g] of Object.entries(o.got || {})) if (g && g.ps === sid) upd[`got/${gid}/ps`] = null;   // あとからついた紙は、つけたのだけ外す（「届いた」を押した記録はのこす。12/12）
+  await update(ref(db, `zairyo/orders/${o.id}`), upd);
 }
 
 /* ---------- 材料屋のアプリで入れた納品書の金額（2-4。10/16 持ち主 4A） ----------
@@ -679,7 +880,8 @@ export async function billSlips(sup, picks, inv, me) {
       (slips[o.id] = slips[o.id] || {})[p.sid] = now[p.sid];
     }
     // その注文の納品書が全部しまったら、注文を請求ずみに（請求の金額は、納品書ごとの請求書の金額の合計）
-    if (all.every(([sid, s]) => s.inv || sid in now)) billed(b, all.reduce((t, [sid, s]) => t + (sid in now ? now[sid] : Number(s.invAmt ?? s.amount) || 0), 0));
+    if (o.status !== "wait" && all.every(([sid, s]) => s.inv || sid in now)) billed(   // 一部だけ届いた注文（12/11）は、全部そろうまで請求ずみにしない
+      b, all.reduce((t, [sid, s]) => t + (sid in now ? now[sid] : Number(s.invAmt ?? s.amount) || 0), 0));
   }
   upd[`zairyo/invoices/${iid}`] = {
     sup: sup.id, supName: sup.name, no: inv.no || "", date: inv.date, total: Math.round(inv.total), sum: Object.values(orders).reduce((t, x) => t + x, 0),
