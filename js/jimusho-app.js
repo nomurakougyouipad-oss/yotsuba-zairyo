@@ -25,7 +25,7 @@ import { slipFormHTML, wireSlipForm, readSlipForm, pickText } from "./kingaku.js
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
-import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen } from "./zaiko.js";
+import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen, zkForOrder } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput } from "./basho.js";
@@ -779,6 +779,8 @@ export function startOfficeApp(main, me) {
   /** 材料屋に注文する分（在庫から出した数をひいた品物） */
   const zkOpenLine = l => (zkOf(l) ? { ...l, qty: Number(l.qty) - Number(zkOf(l).qty) } : l);
   const zkZ = () => (st.zaiko || {})[ZK_PLACE] || {};
+  /** 注文の画面でくらべる在庫（「事務員さんに見せない」品物をはずす。12/10） */
+  const zkZo = () => zkForOrder(zkZ());
   /** このパソコンが在庫の係か（12/4） */
   const zkMine = () => isWatcher(zkZ(), auth.currentUser ? auth.currentUser.uid : "");
   const zkRestText = (l, q, left) => (!(q > 0) ? "数を入れてください" : q > left ? `在庫の残り（${fmtQty(left)}${l.unit}）より多いです`
@@ -786,9 +788,9 @@ export function startOfficeApp(main, me) {
   function zkRowHTML(r, id) {
     const l = r.lines[id], s = zkOf(l), k = `${r.id}/${id}`;
     if (s) return ` <div class="azrow"><span class="tag zk-tag">工場の在庫から ${esc(fmtQty(s.qty))}${esc(l.unit)}（のこり ${esc(fmtQty(Number(l.qty) - Number(s.qty)))}${esc(l.unit)} は材料屋に注文）</span><button type="button" class="linkbtn muted" data-zkback="${esc(id)}">在庫から出すをもどす</button></div>`;
-    const m = zkMatch(zkZ(), l);
+    const m = zkMatch(zkZo(), l);
     if (!m || !(Number(m[1].qty) > 0)) {   // 同じサイズのボルトが在庫にあれば札だけ（12/4 野村さん：在庫から出すボタンは出さない）
-      const nr = zkNear(zkZ(), l);
+      const nr = zkNear(zkZo(), l);
       return nr ? ` <div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l, ZK_PNAME[ZK_PLACE]))}</span></div>` : "";
     }
     const left = Number(m[1].qty);
@@ -804,12 +806,12 @@ export function startOfficeApp(main, me) {
   function zkHintHTML(r, id) {
     const l = r.lines[id];
     if (zkOf(l)) return "";
-    const m = zkMatch(zkZ(), l);
+    const m = zkMatch(zkZo(), l);
     return m && Number(m[1].qty) > 0 ? ` <span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(m[1].qty))}${esc(m[1].unit)}）：上の「在庫から出す」で出せます</span>` : "";
   }
   /** 依頼の品物を在庫から出す：在庫をへらして、材料費の記録を作り、依頼の品物に「在庫から ○組」の印。全部出して、ほかも済んだら依頼は済み */
   async function zkOutReq(r, id, w, t) {
-    const l = r.lines[id], m = zkMatch(zkZ(), l), er = w.querySelector("[data-zkerr]");
+    const l = r.lines[id], m = zkMatch(zkZo(), l), er = w.querySelector("[data-zkerr]");
     const q = azNum((w.querySelector(`[data-zkq="${CSS.escape(id)}"]`) || {}).value);
     if (!m) { er.textContent = "在庫の品物が見つかりません"; return; }
     const left = Number(m[1].qty);

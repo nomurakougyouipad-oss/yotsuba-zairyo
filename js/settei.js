@@ -261,6 +261,7 @@ function kListHTML() {
     </div>
     ${q ? "" : ogawaHTML()}
     ${q ? "" : koujiHTML()}
+    ${q ? "" : zaikoCopyHTML()}
     ${hid.length ? `<details class="block hidbox" id="hidK"><summary>かくしているもの（${hid.length}）</summary>
       <ul class="klist">${hid.map(kRow).join("")}</ul>
       <p class="hint">かくすと、えらぶ一覧には出なくなります。今までの注番の名前は、そのまま出ます。</p></details>` : ""}
@@ -320,6 +321,33 @@ async function koujiRebuild() {
     kjNote = { ok: false, text: `作りなおせませんでした（${errorText(err)}）` };
   } finally {
     kjBusy = false; draw(true);
+  }
+}
+
+/* 工場の在庫の写し（12/10 野村さん【2】案A）：在庫のアプリの ⚙ で「職人さんに見せる」をオンにした工場だけ、サーバーが品物・数・棚の写しを作る
+   （/zairyo/export/zaiko。functions/zaikomiru.js）。現場のスマホの「工場の在庫」が読む（単価・金額・買った注番・記録は入れない）。
+   在庫が変わると自動で作りなおす。おかしいときは、ここで全部作りなおす（zairyoZaikoExportAll） */
+let zcBusy = false, zcNote = null;
+function zaikoCopyHTML() {
+  return `
+    <div class="block"><h3>工場の在庫の写し（現場のスマホ）</h3>
+      <p class="muted">在庫のアプリの ⚙ で「職人さんに見せる」をオンにした工場だけ、現場のスマホに品物・数・棚を見せています（単価・金額・買った注番・記録は見せません。数が 0 の品物は出しません）。</p>
+      <button type="button" class="btn" data-zkcopy${zcBusy ? " disabled" : ""}>${zcBusy ? "作りなおしています…" : "工場の在庫の写しを作りなおす"}</button>
+      ${zcNote ? `<p class="${zcNote.ok ? "ok-note" : "err"}" role="status">${esc(zcNote.text)}</p>` : ""}
+      <p class="hint">在庫が変わると、写しは自動で作りなおします。現場のスマホの「工場の在庫」がおかしいときに押してください。</p>
+    </div>`;
+}
+async function zaikoCopyRebuild() {
+  if (zcBusy) return;
+  zcBusy = true; zcNote = null; draw(true);
+  try {
+    const r = (await call("zairyoZaikoExportAll", { timeout: 180000 })()).data || {};
+    const d = new Date(), hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+    zcNote = { ok: true, text: Number(r.places) ? `作りなおしました（見せている工場 ${Number(r.places)}・品物 ${Number(r.items) || 0}点・${hm}）` : `作りなおしました。職人さんに見せている工場はありません（在庫のアプリの ⚙ で「職人さんに見せる」がオフ・${hm}）` };
+  } catch (err) {
+    zcNote = { ok: false, text: `作りなおせませんでした（${errorText(err)}）` };
+  } finally {
+    zcBusy = false; draw(true);
   }
 }
 
@@ -1025,6 +1053,7 @@ async function onClick(e) {
   if ("backup" in d) return doBackup();
   if ("ogawa" in d) return ogawaRebuild();
   if ("kjcopy" in d) return koujiRebuild();   // data-kouji は事務所の画面の工事のカードで使っているので、べつの名前
+  if ("zkcopy" in d) return zaikoCopyRebuild();   // 工場の在庫の写し（12/10）
   if ("aiping" in d) return pingAi();
   if ("pushon" in d) return pushDo("on");
   if ("faxtest" in d) return faxTest();

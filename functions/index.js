@@ -27,6 +27,9 @@ export { zairyoOgawaExport, zairyoOgawaExportAll } from "./ogawa.js";
 // 現場のスマホの「工事で見る」：依頼・注文が変わったら、注番ごとに金額なしの写しを作る（12/9 野村さん 案A）
 export { zairyoKoujiExport, zairyoKoujiExportReq, zairyoKoujiExportAll } from "./kouji.js";
 
+// 現場のスマホで「工場の在庫」を見る：在庫のアプリの ⚙ で「職人さんに見せる」をオンにした工場だけ、品物・数・棚の写しを作る（12/10 野村さん【2】案A）
+export { zairyoZaikoExport, zairyoZaikoExportOn, zairyoZaikoExportAll } from "./zaikomiru.js";
+
 setGlobalOptions({ region: "asia-southeast1", maxInstances: 3, memory: "256MiB", timeoutSeconds: 30 });
 initializeApp();
 

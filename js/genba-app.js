@@ -9,6 +9,9 @@
 // - 工事で見る（12/9 野村さん 案A）：工事（日報の注番）をえらぶと、その工事でみんながたのんだ物と、届いたかどうかが見られる。
 //   読むのはサーバーが作る金額なしの写し /zairyo/export/kouji だけ（functions/kouji.js。注文 /zairyo/orders は今までどおり自分の名前の分だけ）。
 //   金額・単価・材料屋の名前は、だれの分でも出さない（アプリで送った自分の分の金額は、今までどおり「送ったもの」）。写しはタブを開いたときに読みはじめる
+// - 工場の在庫（12/10 野村さん【2】案A）：いちばん上の「ネットでさがす」の横に「🏭 工場の在庫」。押すと、工場の在庫を見るだけの画面（「← 戻る」でもどる）。
+//   読むのはサーバーが作る写し /zairyo/export/zaiko/{工場} だけ（functions/zaikomiru.js。品物・数・単位・棚だけ。単価・金額・買った注番・記録・工事の余りは入っていない）。
+//   在庫の係が在庫のアプリの ⚙ で「職人さんに見せる」をオンにしているときだけ、ボタンが出る（オフのときは写しがない）。ふだんは写しの品物の数 n だけを見ていて、画面を開いたときに中身を読みはじめる
 import { ref, onValue, push, update, query, orderByChild, equalTo, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, auth } from "./firebase.js";
 import { $, esc, zenkana, toast, runChecks, checkRow, openSheet, closeSheet, loadDraft, clearDraft, keepPlace } from "./common.js";
@@ -19,6 +22,7 @@ import { normCatalog, openItem, buildSpec, dropHidden, lineText, loadCart, saveC
 import { yen, linePrice, priceText, reqMoney, deliverPlan, lineStates, waitText } from "./chumon.js";
 import { attachHTML, fillPhotos, deletePhoto, openWebSearch } from "./shashin.js";
 import { initNav, go as navGo, back as navBack, peek as navPeek } from "./modoru.js";
+import { ZK_PLACE, zvHTML, zvListHTML, zvTabsHTML, zvAtText, zvClick } from "./zaiko.js";
 
 const CAT_KEY = "yotsuba-zairyo-cat";   // さいごに見た種類（この端末だけ）
 const byOrder = ([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999);
@@ -119,7 +123,12 @@ export function startGenbaApp(main, me) {
     orders: [],   // 自分の依頼から事務所が作った注文
     kj: null,     // 工事で見るの写し {注番: 写し}（タブを開いたときに読みはじめる。読めないときは {} と kjErr）
     kjErr: "",
+    zv: undefined,   // 工場の在庫の写し（画面を開いたときに読みはじめる。undefined＝まだ・null＝見せていない）
+    zvErr: "",
   };
+  // 工場の在庫（12/10）：zvOn＝写しがある（職人さんに見せる がオン）・zvUi＝見るだけの画面の、種類のタブ・まとめた行・さがす字・品物順／棚ごと
+  let zvOn = false, zvWatching = false;
+  const zvUi = { tab: "", grp: "", q: "", view: "name" };
   // 工事で見る：kjCb＝開いている工事（"" なら工事をえらぶ画面）・kjQ＝工事をさがす字・kjOwner＝担当でしぼる・kjF＝全部／まだ／届いた・kjJq＝工事の中でさがす字
   let kjCb = "", kjQ = "", kjOwner = "", kjF = "all", kjJq = "", kjMore = false, kjWatching = false;
   const ordersFor = reqId => st.orders.filter(o => o.reqId === reqId);
@@ -131,7 +140,7 @@ export function startGenbaApp(main, me) {
   let pendingY = null;
   try {
     const p = JSON.parse(localStorage.getItem(PLACE_KEY) || "null");
-    if (p && Date.now() - p.at < 30 * 60 * 1000 && ["tanomu", "sent", "cart", "kouji"].includes(p.tab)) { st.tab = p.tab; pendingY = p.y > 0 ? p.y : null; kjCb = p.tab === "kouji" ? String(p.kj || "") : ""; }
+    if (p && Date.now() - p.at < 30 * 60 * 1000 && ["tanomu", "sent", "cart", "kouji", "zaiko"].includes(p.tab)) { st.tab = p.tab; pendingY = p.y > 0 ? p.y : null; kjCb = p.tab === "kouji" ? String(p.kj || "") : ""; }
   } catch (err) { }
   const savePlace = () => { try { localStorage.setItem(PLACE_KEY, JSON.stringify({ tab: st.tab, y: Math.round(window.scrollY), at: Date.now(), ...(st.tab === "kouji" && kjCb ? { kj: kjCb } : {}) })); } catch (err) { } };
   document.addEventListener("visibilitychange", () => { if (document.hidden) savePlace(); });
@@ -143,7 +152,7 @@ export function startGenbaApp(main, me) {
   try { st.cat = localStorage.getItem(CAT_KEY) || ""; catChosen = !!st.cat; } catch (err) { }
 
   main.innerHTML = `
-    <div class="g-tools"><button type="button" class="btn websearch" id="webBtn">🔍 ネットでさがす</button></div>
+    <div class="g-tools" id="gTools"><button type="button" class="btn websearch" id="webBtn">🔍 ネットでさがす</button><button type="button" class="btn websearch" id="zvBtn" hidden>🏭 工場の在庫</button></div>
     <div class="ph-tabs three" role="tablist" aria-label="画面">
       <button type="button" role="tab" data-gtab="tanomu">たのむ</button>
       <button type="button" role="tab" data-gtab="sent">送ったもの</button>
@@ -162,6 +171,7 @@ export function startGenbaApp(main, me) {
     else if (st.tab === "cart") { body.innerHTML = cartHTML(); mountPicker(); }
     else if (st.tab === "done") body.innerHTML = doneHTML();
     else if (st.tab === "kouji") { watchKouji(); body.innerHTML = kjCb ? kjJobHTML() : kjListHTML(); }
+    else if (st.tab === "zaiko") { watchZv(); body.innerHTML = zvBodyHTML(); }
     else { body.innerHTML = sentHTML(); mountChecks(); }
     bar.hidden = st.tab !== "tanomu";
     bar.innerHTML = barHTML();
@@ -433,6 +443,45 @@ export function startGenbaApp(main, me) {
   /* ---------- 工事で見る（12/9 野村さん 案A。見本 docs/mihon/kouji-miru-mihon.html） ----------
      工事をえらぶ（日報の工事。担当でしぼる・注番・件名・会社名・品物の名前でさがす）→ その工事の中身（たのんだまとまりごと・新しい順。全部／まだ／届いた・品物でさがす） */
   /** 写しを読みはじめる（タブを開いたときに1回だけ。ルールで、現場のスマホと事務所だけが読める） */
+  /* ---------- 工場の在庫（見るだけ。12/10 野村さん【2】②） ---------- */
+  /** 上の「🏭 工場の在庫」：写しがあるとき（職人さんに見せる がオン）だけ出す */
+  function paintZvBtn() {
+    const b = $("#zvBtn", main), g = $("#gTools", main);
+    if (b) b.hidden = !zvOn;
+    if (g) g.classList.toggle("two", zvOn);
+  }
+  // ふだんは写しの品物の数（n）だけを見る（オフのときは写しがなく、ない）
+  onValue(ref(db, `zairyo/export/zaiko/${ZK_PLACE}/n`), s => { zvOn = s.exists(); paintZvBtn(); }, () => { zvOn = false; paintZvBtn(); });
+  function watchZv() {
+    if (zvWatching) return;
+    zvWatching = true;
+    onValue(ref(db, `zairyo/export/zaiko/${ZK_PLACE}`), s => { st.zv = s.val(); st.zvErr = ""; if (st.tab === "zaiko") zvRedraw(); },
+      ex => { st.zv = null; st.zvErr = errorText(ex); if (st.tab === "zaiko") zvRedraw(); });
+  }
+  function zvBodyHTML() {
+    if (st.zv === undefined) return `<p class="muted">読んでいます…</p>`;
+    if (st.zvErr) return `<p class="err">工場の在庫を読めませんでした（${esc(st.zvErr)}）</p>`;
+    if (!st.zv) return `<div class="block"><h3>工場の在庫</h3><p>今は、工場の在庫を見られません（在庫の係が「職人さんに見せる」をオフにしています）。</p>
+      <div class="row"><button type="button" class="btn" data-gtab="tanomu">たのむ にもどる</button></div></div>`;
+    return zvHTML(st.zv, st.catalog, zvUi);
+  }
+  /** さがす字を打ったとき・データが変わったとき：一覧とタブと「さいごに変わった」だけかきなおす（さがす欄から出ないように） */
+  function paintZv() {
+    const L = $("#zvList", body);
+    if (!L || !st.zv) return draw();
+    L.innerHTML = zvListHTML(st.zv, st.catalog, zvUi);
+    const T = $("#zvTabs", body); if (T) T.innerHTML = zvTabsHTML(st.zv, st.catalog, zvUi);
+    const A = $("#zvAt", body); if (A) A.textContent = zvAtText(st.zv);
+  }
+  /** データが変わったとき：見ていた品物・まとめた行を同じ高さにのこす */
+  const zvRedraw = () => keepPlace(body, "[data-zvi],[data-g]", paintZv);
+  // 見るだけの画面の中で押したとき（種類のタブ・まとめた行・品物順／棚ごと）
+  body.addEventListener("click", e => {
+    if (st.tab !== "zaiko") return;
+    const t = e.target.closest("[data-zk]");
+    if (t && zvClick(t, zvUi)) draw();
+  });
+
   function watchKouji() {
     if (kjWatching) return;
     kjWatching = true;
@@ -739,7 +788,7 @@ export function startGenbaApp(main, me) {
 
   /* ---------- 押したとき ---------- */
   main.addEventListener("click", e => {
-    const t = e.target.closest("[data-gtab],[data-cat],[data-item],[data-fav],[data-sent],[data-cedit],[data-cdel],[data-kibou],[data-basho],[data-contact],[data-csup],[data-kouji],[data-kback],[data-kf],[data-kowner],[data-kmore],#sendBtn,#webBtn");
+    const t = e.target.closest("[data-gtab],[data-cat],[data-item],[data-fav],[data-sent],[data-cedit],[data-cdel],[data-kibou],[data-basho],[data-contact],[data-csup],[data-kouji],[data-kback],[data-kf],[data-kowner],[data-kmore],#sendBtn,#webBtn,#zvBtn");
     if (!t || t.disabled) return;
     const d = t.dataset, f = st.cart.form;
     if (d.gtab) {
@@ -763,6 +812,9 @@ export function startGenbaApp(main, me) {
       navGo(() => { st.sheet = FORM; openItem(st.catalog, d.item, null, addLine); });   // 品物の画面（書きかけの画面）
     } else if (t.id === "webBtn") {
       navGo(() => { st.sheet = FORM; openWeb(); });
+    } else if (t.id === "zvBtn") {   // 工場の在庫（見るだけ。「← 戻る」で前の画面にもどる。12/10）
+      if (st.tab === "zaiko") return;
+      navGo(() => { st.tab = "zaiko"; askDel = ""; draw(); window.scrollTo(0, 0); });
     } else if (d.fav) {
       const f = favList()[Number(d.fav)];
       if (f) navGo(() => { st.sheet = FORM; openItem(st.catalog, f.key, { vals: f.vals, qty: f.qty, unit: f.unit, note: f.note }, addLine); });
@@ -828,6 +880,7 @@ export function startGenbaApp(main, me) {
   });
   main.addEventListener("input", e => {
     if (e.target.id === "cMemo") { st.cart.form.memo = e.target.value; saveCart(st.cart); }
+    if (e.target.id === "zvQ") { zvUi.q = e.target.value; zvUi.grp = ""; paintZv(); return; }   // 工場の在庫：さがす（一覧だけかきなおす。12/10）
     if (e.target.id === "kjQ") { kjQ = e.target.value; kjMore = false; paintKj(); }   // 工事で見る：さがす（一覧だけかきなおす）
     if (e.target.id === "kjJq") { kjJq = e.target.value; paintKj(); }
   });

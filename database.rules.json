@@ -186,7 +186,7 @@
           },
           "items": {
             "$iid": {
-              ".write": "(auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()) || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (data.exists() && newData.exists() && newData.child('spec').val() == data.child('spec').val() && newData.child('unit').val() == data.child('unit').val() && newData.child('key').val() == data.child('key').val() && newData.child('min').val() == data.child('min').val() && newData.child('loc').val() == data.child('loc').val() && newData.child('pipe').val() == data.child('pipe').val())))",
+              ".write": "(auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()) || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && (root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists() || (data.exists() && newData.exists() && newData.child('spec').val() == data.child('spec').val() && newData.child('unit').val() == data.child('unit').val() && newData.child('key').val() == data.child('key').val() && newData.child('min').val() == data.child('min').val() && newData.child('loc').val() == data.child('loc').val() && newData.child('pipe').val() == data.child('pipe').val() && newData.child('hideOrder').val() == data.child('hideOrder').val())))",
               ".validate": "$iid.length <= 40 && newData.hasChildren(['spec', 'unit', 'qty'])",
               "spec": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300" },
               "key": { ".validate": "newData.isString() && newData.val().length <= 40" },
@@ -196,6 +196,7 @@
               "min": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
               "loc": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30" },
               "pipe": { ".validate": "newData.isBoolean()" },
+              "hideOrder": { ".validate": "newData.isBoolean()" },
               "at": { ".validate": "newData.isNumber()" },
               "by": { ".validate": "newData.isString() && newData.val().length <= 60" },
               "lots": {
@@ -263,6 +264,14 @@
           },
           "onOrder": {
             "$iid": { ".validate": "$iid.length <= 40 && newData.isNumber() && newData.val() > 0 && newData.val() < 1000000" }
+          },
+          "shokunin": {
+            ".write": "(auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()) || (auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists())",
+            ".validate": "newData.hasChildren(['on', 'at', 'by'])",
+            "on": { ".validate": "newData.isBoolean()" },
+            "at": { ".validate": "newData.isNumber() && newData.val() <= now" },
+            "by": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60" },
+            "$other": { ".validate": false }
           },
           "$other": { ".validate": false }
         }
@@ -617,6 +626,10 @@
           ".write": false
         },
         "kouji": {
+          ".read": "auth != null && ((auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba') || (auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'))",
+          ".write": false
+        },
+        "zaiko": {
           ".read": "auth != null && ((auth.token.zr_role == 'genba' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'genba') || (auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'))",
           ".write": false
         }

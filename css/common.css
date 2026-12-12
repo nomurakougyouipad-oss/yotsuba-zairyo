@@ -822,6 +822,12 @@ ul.plain{margin:0;padding-left:1.2em}
 /* 写真・リンク・ネットでさがす（11章 6） */
 .g-tools{display:flex;justify-content:flex-end}
 .btn.websearch{min-height:44px}
+.g-tools.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}   /* 🔍 ネットでさがす ＋ 🏭 工場の在庫（12/10） */
+.g-tools.two .btn{width:100%}
+.gz-call{margin:0;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700}   /* 現場のスマホ：工場の在庫（見るだけ。12/10） */
+.gz-call b{color:var(--amber)}
+.gz-at{font-size:12px;color:var(--muted);margin:-4px 0 0}
+.zk-row.ro{cursor:default}
 .webbox{display:flex;flex-direction:column;gap:12px;border:1px dashed var(--line);border-radius:10px;padding:12px}
 .shops{display:flex;flex-wrap:wrap;gap:6px}
 .btn.shop{text-decoration:none}
@@ -1078,6 +1084,7 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-t.am{color:var(--blue);border-color:currentColor}
 .zk-t.low{color:var(--amber);border-color:var(--amber)}
 .zk-t.pipe{color:var(--fg);border-color:var(--grey)}   /* 配管用ボルト・ナットの何A用（在庫のアプリ。12/8） */
+.zk-t.nojimu{border-style:dashed}   /* 事務員さんに見せない（注文の画面に「工場に在庫あり」を出さない。12/10） */
 .zk-sect{margin-top:18px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .zk-fb .pick button small{display:block;margin:1px 0 0;font-size:11px}
 .zk-fbspec{font-size:16px;color:var(--fg)}
