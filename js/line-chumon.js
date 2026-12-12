@@ -17,7 +17,7 @@ import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
 import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
-import { zkMatch, stockOut, stockBack, zkNear, zkNearText } from "./zaiko.js";
+import { zkMatch, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf } from "./basho.js";
 
@@ -179,7 +179,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
     function zkDraw() {
       const box = g("#zkLine");
       if (!box) return;
-      const z = zaiko && zaiko.getZ ? zaiko.getZ() : null;
+      const z = zaiko && zaiko.getZ ? zkForOrder(zaiko.getZ()) : null;   // 「事務員さんに見せない」品物ははずす（12/10）
       const rows = z ? curLines().map(l => ({ l, m: zkMatch(z, l) })).filter(x => x.m && Number(x.m[1].qty) > 0) : [];
       // 同じ品物はないけれど、同じサイズのボルトがある品物（12/4 野村さん：札だけ）
       const near = z ? curLines().map(l => ({ l, nr: zkNear(z, l) })).filter(x => x.nr) : [];
@@ -197,14 +197,14 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
     g("#zkLine").addEventListener("click", e => {
       const b = e.target.closest("[data-zklw]");
       if (!b) return;
-      const k = b.dataset.zklw, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zaiko.getZ(), l);
+      const k = b.dataset.zklw, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zkForOrder(zaiko.getZ()), l);
       if (zkPick.has(k)) zkPick.delete(k); else if (l && m) zkPick.set(k, Math.min(Number(l.qty), Number(m[1].qty)));
       zkDraw();
     });
     g("#zkLine").addEventListener("input", e => {
       const inp = e.target.closest("[data-zklq]");
       if (!inp) return;
-      const k = inp.dataset.zklq, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zaiko.getZ(), l);
+      const k = inp.dataset.zklq, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zkForOrder(zaiko.getZ()), l);
       const q = parseFloat(String(inp.value).normalize("NFKC").replace(/[,\s]/g, ""));
       zkPick.set(k, Number.isFinite(q) ? q : 0);
       const h = g(`[data-zklrest="${CSS.escape(k)}"]`);
@@ -366,7 +366,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       const z = zaiko && zaiko.getZ ? zaiko.getZ() : null, outs = [], used = {};
       let zkErr = "";
       const restLines = lines0.map(l => {
-        const q = zkPick.get(zkKey(l)), m = z && q > 0 ? zkMatch(z, l) : null;
+        const q = zkPick.get(zkKey(l)), m = z && q > 0 ? zkMatch(zkForOrder(z), l) : null;
         if (!m) return l;
         const left = Number(m[1].qty) - (used[m[0]] || 0);
         if (q > Number(l.qty)) { zkErr = `${l.spec}：在庫から出す数が、注文の数より多いです`; return l; }

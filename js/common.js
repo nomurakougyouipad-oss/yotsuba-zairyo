@@ -143,7 +143,7 @@ export function closeSheet() {
    かきなおす前に、画面に見えているカード（上から6つまで）の高さをおぼえて、かきなおしたあと、のこっているカードが同じ高さに来るようにずらす。
    スクロールしていない（いちばん上）ときは、なにもしない（新しいカードが上に見えるように）。
    box＝一覧の入れ物、sel＝カードのしるし、fn＝かきなおす。データが変わったとき・ボタンのあとだけに使う（タブ・しぼりこみを押したときは使わない） */
-const PLACE_ATTRS = ["data-open", "data-req", "data-quote", "data-kouji", "data-o", "data-sent", "data-item", "data-kgrp"];   // data-kgrp＝現場の「工事で見る」のまとまり（12/9）
+const PLACE_ATTRS = ["data-open", "data-req", "data-quote", "data-kouji", "data-o", "data-sent", "data-item", "data-kgrp", "data-zvi", "data-g"];   // data-kgrp＝現場の「工事で見る」のまとまり（12/9）・data-zvi・data-g＝現場の「工場の在庫」の品物とまとめた行（12/10）
 const placeKey = c => { for (const a of PLACE_ATTRS) if (c.hasAttribute(a)) return a + "=" + c.getAttribute(a); return ""; };
 export function keepPlace(box, sel, fn) {
   const seen = [];
