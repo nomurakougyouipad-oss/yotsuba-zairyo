@@ -18,6 +18,9 @@
 //   「高圧」「S25C」は S25C（高圧）（高圧がない品物ならオレンジ）。S25C（高圧）のときは厚さ（高圧）（Sch80・Sch160）も（fixNeji）
 // - 12/2（事務員さん・ND26118）：「SUS304 平板 PL-3×1219×2438」が 厚さ t3.2 になって送られた。寸法の値の数が LINE にないときは、入れずにオレンジで聞く。
 //   書いてある数（t3）を「LINE のまま」としておすすめにする。ボタンにない数は、オレンジの行の欄に書いて「これにする」（fixNums）
+// - 12/12（野村さん・OS26313 ヒロセキ）：「パッキン」「ブチルゴムt3ｘ400ｘ400(8-φ15)ｘ2枚」の見出し「パッキン」が、下の行と同じ品物の
+//   もう1行（ゴムシート t3 400x400 ×2枚）になって、要らない行が注文に入った。見出しの行（数字も数もない）が、すぐ下の数字のある行と
+//   同じ品物になったら、1つの品物にまとめる。見出しだけを覚えた当て方・AI で当てない（mergeHeads）
 import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, call } from "./firebase.js";
 import { esc } from "./common.js";
@@ -100,7 +103,25 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     if (it && r.key === NEJI) fixNeji(r, body, guess);
     if (it) fixNums(r, it, body, guess);
     if (r.qty == null) r.ask.push("数");
+    r.mk = { key, vals0, guess, qty, unit, how, extra };   // 見出しの行とまとめるときに、作りなおす元（12/12 mergeHeads）
     return r;
+  };
+  /* ---------- 見出しの行だけが、別の品物になった（12/12 野村さん・OS26313 ヒロセキ） ----------
+     「パッキン」「ブチルゴムt3ｘ400ｘ400(8-φ15)ｘ2枚」の「パッキン」（見出し）が、AI の答えで、下の行と同じ品物・同じ数の
+     もう1つの品物（ゴムシート t3 400x400 ×2枚）になって、注文に要らない行が入った。そのとき覚えた当て方（「パッキン」だけ）で、次も同じになる。
+     見出しの行＝数字も数もない行。そのすぐ下に数字のある行があって、同じ品物（key）なら、下の行の品物にまとめる（見出しは品名の元の文に残る） */
+  const headOnly = i => match.parts[i].qty == null && !/[0-9０-９]/.test(match.raws[i]);
+  const sized = i => match.parts[i].qty != null || /[0-9０-９]/.test(match.raws[i]);
+  const mergeHeads = () => {
+    const rows = match.rows.sort((a, b) => a.lines[0] - b.lines[0]);
+    for (let k = 0; k + 1 < rows.length; k++) {
+      const a = rows[k], b = rows[k + 1];
+      if (!a.key || a.key !== b.key || !a.lines.every(headOnly) || !b.lines.some(sized)) continue;
+      if (Math.max(...a.lines) + 1 !== Math.min(...b.lines)) continue;
+      const m = b.mk;
+      rows.splice(k, 2, mkRow([...a.lines, ...b.lines].sort((x, y) => x - y), m.key, m.vals0, m.guess, m.qty, m.unit, m.how, m.extra));
+      k--;
+    }
   };
   /** 書いてある数を、近いボタンの数に変えない（12/2 事務員さん：「SUS304 平板 PL-3×1219×2438(4'×8'版)」が 厚さ t3.2 になって、そのまま送られた）。
    *  寸法の行（材質・メーカー・種類・規格などのぞく）の値の数が LINE の文に見つからないときは、入れずにオレンジで聞く。
@@ -327,12 +348,20 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       if (heads.has(i)) continue;   // 品名の行は、下のサイズの行といっしょに当てる
       const m = memo[memoDbKey(specOf(i))];
       const m2 = !m && head[i] == null && i + 1 < parts.length && head[i + 1] == null ? memo[memoDbKey(parts[i].spec + " " + parts[i + 1].spec)] : null;   // 見出し＋サイズの2行
+      // 見出しの行（数字も数もない）のすぐ下が数字のある行（12/12 mergeHeads）：見出しだけを当てない。
+      // 見出しを覚えていなければ、2行とも AI に（見出しだけを AI にきかない）。下の行を同じ品物で覚えていれば、2行で1つの品物
+      if (!m2 && !(m && (m.note || m.free)) && head[i] == null && i + 1 < parts.length && head[i + 1] == null && !heads.has(i + 1) && headOnly(i) && sized(i + 1)) {
+        const mn = memo[memoDbKey(parts[i + 1].spec)];
+        if (!m) { todo.push(i, i + 1); i++; continue; }
+        if (mn && !mn.note && !mn.free && mn.key === m.key) { match.rows.push(mkRow([i, i + 1], mn.key, mn.vals, [], parts[i + 1].qty, parts[i + 1].unit, "memo")); i++; continue; }
+      }
       if (m && m.note) match.notes.push(...linesOf(i));
       else if (m) match.rows.push(mkRow(linesOf(i), m.free ? null : m.key, m.free ? {} : m.vals, [], parts[i].qty, parts[i].unit, "memo"));
       else if (m2 && !m2.note) { match.rows.push(mkRow([i, i + 1], m2.free ? null : m2.key, m2.free ? {} : m2.vals, [], parts[i + 1].qty, parts[i + 1].unit, "memo")); i++; }
       else todo.push(i);
     }
     match.notes = [...new Set(match.notes)];
+    mergeHeads();
     match.busy = todo.length > 0;
     render();
     if (!todo.length) return;
@@ -350,7 +379,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       });
       // AI がどこにも入れなかった行は、文のままの品物にする
       todo.filter(i => !covered.has(i)).forEach(i => match.rows.push(mkRow(linesOf(i), null, {}, [], parts[i].qty, parts[i].unit, "free")));
-      match.rows.sort((a, b) => a.lines[0] - b.lines[0]);
+      mergeHeads();   // ならべて、見出しの行だけの品物を下の行の品物にまとめる（12/12）
       match.busy = false;
     } catch (ex) {
       if (my !== seq) return;
