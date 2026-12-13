@@ -6,7 +6,7 @@
 //             answer: { rows: { 品物: { kg, perKg, price, amount } }, total, nouki, memo, file（見積書）, at, by } } },
 //     status: "open" | "ordered" | "closed", orderId, orderSup, orderedAt, closedAt, closedBy, createdAt, createdBy }
 // - 見積依頼の文は docs の見本（01見積依頼.txt）の形。決まり文句は「見積金額と納期の回答をお願いいたします」。会社の情報は ⚙ 設定から
-// - 送り方は注文と同じ（メール・LINE・FAX・コピー。jimusho-app.js の copyOrSend に、この見積の文などをわたす）。FAX は見積依頼書の表（fax.js）。
+// - 送り方は注文と同じ（⚙ 設定の「見積の送り方」qsend があれば、そちら。12/14 quoteSup）（メール・LINE・FAX・コピー。jimusho-app.js の copyOrSend に、この見積の文などをわたす）。FAX は見積依頼書の表（fax.js）。
 //   メールのときは、見積依頼書の PDF（FAX と同じ表）も「ダウンロード」に出す（11/2 事務員さん。js/pdf.js）
 // - 返事：品物ごとに Kg・¥/kg（書かなくてもよい。入れたら金額と単価が出る）・単価・金額、合計（税抜）・納期・メモ・見積書（PDF など）
 // - 「この見積で注文する」：品物・ファイル（図面など。見積書は入れない）・見積の単価（qprice）が入った注文を作る（kind:"mitsumori"・unsent:true。
@@ -26,6 +26,9 @@ import { byOrder, unitsOr, sendWord, itemsFieldHTML, wireItems, readItems, rowsT
 import { printHTML, mitsumoriFaxHTML } from "./fax.js";
 
 const DAY = 24 * 60 * 60 * 1000;
+/** 見積を送るときの材料屋（12/14 野村さん 案A）：⚙ 設定の「見積の送り方」（qsend）があれば、送り方（send）をそれにかえる。
+ *  ない（注文と同じ）ときと、注文が「ネットで買う」の材料屋は、そのまま */
+export const quoteSup = s => (s && s.qsend && s.send !== "net" ? { ...s, send: s.qsend } : s);
 const pad = n => String(n).padStart(2, "0");
 const md = ts => { const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const hm = ts => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -140,7 +143,7 @@ export function openQuoteForm({ q = null, sups, units, me, onSaved }) {
       <form id="qForm" class="stack" novalidate>
         ${edit ? `<div class="field"><span class="lab">見積を出す材料屋</span><p>${esc(Object.values(q.sups || {}).map(s => s.name).join("・"))}</p></div>` : `
         <div class="field"><span class="lab">見積を出す材料屋<span class="req">必ず</span>（いくつでも）</span>
-          <div class="pick" id="qSups">${supList.map(([id, s]) => `<button type="button" data-qsup="${esc(id)}" aria-pressed="false">${esc(s.name)}${sendWord(s) ? `（${sendWord(s)}）` : ""}</button>`).join("")}</div>
+          <div class="pick" id="qSups">${supList.map(([id, s]) => `<button type="button" data-qsup="${esc(id)}" aria-pressed="false">${esc(s.name)}${sendWord(quoteSup(s)) ? `（${sendWord(quoteSup(s))}）` : ""}</button>`).join("")}</div>
           <span class="hint">2つ以上えらぶと「相見積もり」になります。同じ見積依頼を、それぞれの材料屋に送ります。あとから足すこともできます。</span>
           <p class="err" id="eSup"></p></div>`}
         <div class="two">
@@ -281,7 +284,7 @@ export function quoteHTML(q, ctx) {
         <div class="field" id="qFb-${esc(sid)}" hidden><p class="send-note" role="status" hidden></p><span class="lab">コピーした文（うまくコピーできなかったときは、ここを選んでコピーしてください）</span>
           <textarea class="inp ta copybox" rows="12" readonly></textarea></div>`;
   const supCard = ([sid, x]) => {
-    const st = supState(x), cur = (ctx.sups || {})[sid] || {}, a = x.answer;
+    const st = supState(x), cur = quoteSup((ctx.sups || {})[sid] || {}), a = x.answer;
     const editing = ui.editAns === sid || (open && !a);
     // 相見積もりのときは、たためる（まだ送っていない店は、はじめから開いておく）
     const shown = !multi || (sid in ui.openSups ? ui.openSups[sid] : st === "unsent");
@@ -396,7 +399,7 @@ function addSupHTML(q, ui, ctx) {
   if (!ui.addSup) return '<div class="row"><button type="button" class="btn" data-qaddsup>＋ 材料屋を足す（相見積もり）</button></div>';
   return `
     <div class="block"><h3>材料屋を足す</h3>
-      <div class="pick">${rest.map(([id, s]) => `<button type="button" data-qaddone="${esc(id)}">${esc(s.name)}${sendWord(s) ? `（${esc(sendWord(s))}）` : ""}</button>`).join("")}</div>
+      <div class="pick">${rest.map(([id, s]) => `<button type="button" data-qaddone="${esc(id)}">${esc(s.name)}${sendWord(quoteSup(s)) ? `（${esc(sendWord(quoteSup(s)))}）` : ""}</button>`).join("")}</div>
       <span class="hint">押すと、その材料屋が「まだ送っていない」で足されます。そのあと「メールで送る」などで送ってください。</span>
       <div class="row"><button type="button" class="btn" data-qaddno>やめる</button></div></div>`;
 }
@@ -608,7 +611,7 @@ export function wireQuote(w, ctx) {
     if (!q) return;
     const d = t.dataset;
     if (d.qcopy || d.qsend) {
-      const sid = d.qcopy || d.qsend, sup = (ctx.sups || {})[sid] || {};
+      const sid = d.qcopy || d.qsend, sup = quoteSup((ctx.sups || {})[sid] || {});   // 見積の送り方（qsend）で送る（12/14）
       ctx.copyOrSend(q, d.qsend ? sup : null, w.querySelector(`#qFb-${CSS.escape(sid)}`), quotePack(q, sid, sup, ctx.info)).catch(ctx.onErr);
     } else if (d.qsent) {
       t.disabled = true;

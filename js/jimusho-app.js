@@ -2382,7 +2382,7 @@ export function startOfficeApp(main, me) {
   // メールで送る材料屋があれば、PDF を作る道具を先に読んでおく（押したときに待たないように。11/2）
   let pdfPre = false;
   const preloadPdf = () => {
-    if (pdfPre || !Object.values(st.sups || {}).some(s => s && s.send === "mail")) return;
+    if (pdfPre || !Object.values(st.sups || {}).some(s => s && (s.send === "mail" || s.qsend === "mail"))) return;   // 見積だけメールの材料屋も（12/14）
     pdfPre = true;
     setTimeout(() => loadPdfLibs().catch(() => { pdfPre = false; }), 4000);
   };

@@ -296,6 +296,7 @@
             "app": { ".validate": "newData.isBoolean()" },
             "azukari": { ".read": "auth != null && auth.token.zr_role == 'sup' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'sup' && root.child('zairyo/devices/' + auth.uid + '/sup').val() == auth.token.zr_sup && $id == auth.token.zr_sup", ".validate": "newData.isBoolean()" },
             "send": { ".validate": "newData.val() == 'mail' || newData.val() == 'line' || newData.val() == 'fax' || newData.val() == 'net'" },
+            "qsend": { ".validate": "newData.val() == 'mail' || newData.val() == 'line' || newData.val() == 'fax'" },
             "shop": { ".validate": "newData.val() == 'monotaro' || newData.val() == 'misumi' || newData.val() == 'amazon'" },
             "fax": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20 && newData.val().matches(/^[0-9()+\\- ]+$/)" },
             "email": { ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z][A-Za-z]+$/)" },
