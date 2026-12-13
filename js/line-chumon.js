@@ -15,7 +15,7 @@ import { normalizeChuban } from "./kouji.js";
 import { watchJobs, CHUBAN_RE } from "./nippo.js";
 import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
-import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf } from "./line-parse.js";
+import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf, supKey } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
 import { zkMatch, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
@@ -234,6 +234,8 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       const pk = g("#supPick");
       f.supRaw = m ? m.raw : "";
       pk.hidden = !m;
+      // 材料屋の表が空（まだ読みこめていない）ときは「足す」を出さない（12/10 豫洲短板産業・小野建が2つできた。12/14 野村さん）
+      if (m && !Object.keys(supMap).length) { pk.innerHTML = `<p class="hint bad">材料屋の表を読みこめていません。この画面を閉じて、少し待ってから開きなおしてください。</p>`; return; }
       pk.innerHTML = m ? m.near.map(id => `<button type="button" class="btn" data-supset="${esc(id)}">${esc(supMap[id].name)} にする</button>`).join("") +
         `<button type="button" class="linkbtn" data-supnew="${esc(m.clean)}">「${esc(m.clean)}」を新しい材料屋として足す</button>` : "";
     };
@@ -251,7 +253,11 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
     };
     const addSup = async name => {
       const n = name.trim().slice(0, 40);
-      if (!n) return;
+      if (!n || !Object.keys(supMap).length) return;
+      // 同じ名前の材料屋がもうあれば、足さずにその材料屋にする（「株式会社」「御中」などのちがいは見ない。12/14）
+      const same = Object.entries(supMap).find(([, x]) => supKey(x.name).replace(/\s/g, "") === supKey(n).replace(/\s/g, ""));
+      if (same && same[1].hidden) { showSupPick(null); supHint(`「${same[1].name}」は、かくしている材料屋にあります。⚙ 設定 →「材料屋」で「出す」にしてから、えらんでください`, "bad"); return; }
+      if (same) { await learn(same[0]); return; }
       const order = Math.max(-1, ...Object.values(supMap).map(x => x.order ?? -1)) + 1;
       const r = push(ref(db, "zairyo/master/suppliers"));
       const s = { name: n, to: "御中", app: false, azukari: false, alias: [n], order };
@@ -284,7 +290,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
         supHint(`LINE に「${m.raw}」とあります。注文先をえらんでください`, "bad");
       } else if (m.how === "unknown") {
         g("#fSup").value = "";
-        supHint(`LINE の「${m.raw}」は、登録にない材料屋です。下のボタンか、上の一覧でえらんでください`, "bad");
+        supHint(Object.keys(supMap).length ? `LINE の「${m.raw}」は、登録にない材料屋です。下のボタンか、上の一覧でえらんでください` : "", "bad");
         showSupPick(m);
       }
       // 注番・件名（日報にある注番なら、日報の件名に入れかわる）・担当（LINE に書いてあれば LINE の名前）

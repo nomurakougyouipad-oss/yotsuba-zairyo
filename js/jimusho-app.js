@@ -2266,6 +2266,7 @@ export function startOfficeApp(main, me) {
     else if (d.req) navGo(() => openReq(d.req));
     else if (d.open) navGo(() => openOrder(d.open));
     else if (d.quote) navGo(() => openQuote(d.quote));
+    else if (["mitsuBtn", "impBtn", "handBtn", "kakouBtn", "lineBtn"].includes(t.id) && !st.sups) toast("材料屋の表を読みこんでいます。少し待ってから、もう一度押してください");   // 読みこむ前に開くと、どの材料屋も知らない材料屋に見えて、同じ名前の材料屋が2つできた（12/10 豫洲短板産業・小野建。12/14 野村さん）
     else if (t.id === "mitsuBtn") navGo(() => openMitsuForm(null));   // 見積依頼を作る（10/15）
     else if (t.id === "billBtn") navGo(() => { bulk.done = ""; bulk.after = null; openBulk(); });
     else if (t.id === "impBtn") navGo(() => { st.sheet = { kind: "form" }; openImport({ sups: st.sups, getOrders: () => st.orders, me }); });
