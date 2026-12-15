@@ -193,6 +193,13 @@ export async function markArrived(o, me) {
    - 全部そろうまでは「材料がまだ届いていない」のまま（カードに「一部届いた 5/12」）。そろったら「届いた」。台帳が読む status の意味は前と同じ */
 export const isKakou = o => !!o && o.kind === "kakou";
 export const NOT_ITEM = /送料|運賃|配送|梱包|値引/;
+/** 加工の行か（品名に 型切・レーザー・加工・図面・一式 など。送料などはのぞく。12/16 小野建 OS26313 のレーザー加工の納品書）。
+ *  材料の注文（加工品でない注文）の品物には、品名がそろえて同じときだけ当てる（SS400 とサイズの数字だけで、縞板がチャンネル・アングルに当たった）。
+ *  この行がある納品書は、同じ注番・同じ材料屋の加工品の注文に入れる（js/nouhin.js） */
+export const KAKOU_ROW = /型切|形切|レーザ|加工|穴明|穴あけ|曲げ|開先|溶断|ガス切|図面|図示|別紙|一式/;
+export const isKakouRow = r => !!r && !NOT_ITEM.test(String(r.spec || "")) && KAKOU_ROW.test(String(r.spec || "").normalize("NFKC"));
+/** 加工の行で、注文の品名がそろえて同じ品物（納品書から作った注文など）の番号（なければ ""） */
+export const sameSpecLine = (o, r) => (Object.entries((o && o.lines) || {}).find(([, l]) => specKey(l.spec) === specKey(r.spec)) || [""])[0];
 /** 納品書（金額のない紙も）の行の、注文の品物の番号（なければ ""） */
 export function rowLineOf(o, key, r) {
   const ls = (o && o.lines) || {};
@@ -676,7 +683,7 @@ export function lineScore(a, b) {
   return A.filter(x => B.some(y => x.includes(y) || y.includes(x))).length + 2 * scoreNums(a).filter(n => N.has(n)).length;
 }
 /** 注文の品物と、納品書の行がどれだけ合うか（点） */
-export const matchScore = (o, rows) => rows.reduce((t, r) => t + Math.max(0, ...Object.values(o.lines || {}).map(l => lineScore(l.spec, r.spec))), 0);
+export const matchScore = (o, rows) => rows.reduce((t, r) => t + (isKakouRow(r) && !isKakou(o) && !sameSpecLine(o, r) ? 0 : Math.max(0, ...Object.values(o.lines || {}).map(l => lineScore(l.spec, r.spec)))), 0);   // 加工の行は、材料の注文の点に入れない（品名がそろえて同じならのぞく。12/16）
 /** いちばん合う注文（同じ点なら、はじめの注文＝新しい注文） */
 export const bestOrder = (os, rows) => os.reduce((b, o) => (!b || matchScore(o, rows) > matchScore(b, rows) ? o : b), null);
 /* ---------- 2枚つづきの納品書・手で入れるときの2回数え（11/4 OS26315 大岡産業 No.21269） ----------

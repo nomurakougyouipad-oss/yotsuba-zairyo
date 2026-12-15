@@ -44,7 +44,7 @@ import { db, auth, call, storage } from "./firebase.js";
 import { esc, zenkana, toast, openSheet } from "./common.js";
 import { ymd, fmtQty } from "./tanomu.js";
 import { addSlip, yen, toPrice, toSigned, slipScans, isReturnSlip, ST, slipsOf, npSlipsOf, addNpSlip, sameItems, sameDay, notInOrder, handSlipsOf, moveSlip, matchScore, bestOrder, linesShort, rowIn, addToSlip,
-  checksOrd, sameThing, lineScore, specKey, NOT_ITEM, isKakou, partOf, withUpd, lineStates, CX_WHY, uncancelUpd, gotNoMatch, PAPER_KIND } from "./chumon.js";
+  checksOrd, sameThing, lineScore, specKey, NOT_ITEM, isKakou, isKakouRow, sameSpecLine, partOf, withUpd, lineStates, CX_WHY, uncancelUpd, gotNoMatch, PAPER_KIND } from "./chumon.js";
 import { watchJobs, getJob, CHUBAN_RE } from "./nippo.js";
 import { matchSupplier, memoDbKey } from "./line-parse.js";
 import { errorText } from "./touroku.js";
@@ -401,7 +401,19 @@ export function openImport({ sups, getOrders, me, hand = false }) {
     /** 入れる先になる注文（注番＋材料屋で、まだ届いていないか届いた注文） */
     const hitsOf = gr => candidates(gr).filter(o => o.supplier === gr.supId && (o.status === "wait" || o.status === "arrived"));
     /** 入れる先の注文。2つ以上あれば、品名とサイズがいちばん合う注文（11/4 YY26079：前は新しい注文で、10X25 の納品書が M6×15 に入った） */
-    const hitOf = gr => { const hs = hitsOf(gr), byNo = hs.filter(o => gotNoMatch(o, gr.no).length); return bestOrder(byNo.length ? byNo : hs, gr.rows); };   // 伝票番号が「届いた」の番号と同じ注文を先に（12/12 ②）
+    const hitOf = gr => {
+      const hs = hitsOf(gr), byNo = hs.filter(o => gotNoMatch(o, gr.no).length);
+      if (byNo.length) return bestOrder(byNo, gr.rows);   // 伝票番号が「届いた」の番号と同じ注文を先に（12/12 ②）
+      const ks = kakouSlip(gr) ? hs.filter(isKakou) : [];
+      return ks.length ? bestKakou(ks, gr) : bestOrder(hs, gr.rows);
+    };
+    /** 加工の納品書か（型切・レーザー・加工・図面・一式 などの行がある。12/16 小野建 OS26313：レーザー加工の納品書が、SS400 と数字で材料の注文に入りかけた） */
+    const kakouSlip = gr => gr.rows.some(isKakouRow);
+    /** 加工の納品書は、同じ注番・同じ材料屋の加工品の注文に入れる：納品書の日付より前にたのんだ注文の中で、品名（図面の番号など）がいちばん合う注文。
+     *  同じなら、まだ届いていなくて納品書がない、いちばん古い注文（先にたのんだ分から届く） */
+    const dayOf = t => { const d = new Date(Number(t) || 0); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const bestKakou = (ks, gr) => { const before = /^\d{4}-\d{2}-\d{2}$/.test(gr.date || "") ? ks.filter(o => !o.orderedAt || dayOf(o.orderedAt) <= gr.date) : []; return kakouPick(before.length ? before : ks, gr.rows); };
+    const kakouPick = (ks, rows) => ks.map(o => [matchScore(o, rows), o.status === "wait" && !slipsOf(o).length ? 0 : 1, o.orderedAt || 0, o]).sort((a, b) => b[0] - a[0] || a[1] - b[1] || a[2] - b[2])[0][3];   // 伝票番号が「届いた」の番号と同じ注文を先に（12/12 ②）
     /** 前に入れた納品書と同じ紙（B・C で、えらんでもらう）：取りこんだ納品書なら「入れない／移す」、手で入れた金額なら「入れない／置きかえる」 */
     const storedDup = d => !!(d && d.o && !d.priced && !d.paper && !d.cont);
     /** えらんだこと（gr.act）は、いまの入れる先のときだけ生きている（入れる先が変わったら、えらびなおし） */
@@ -480,7 +492,7 @@ export function openImport({ sups, getOrders, me, hand = false }) {
     const aliasSpec = (supId, spec) => (((alias || {})[supId] || {})[memoDbKey(spec)] || {}).spec || "";
     /** 行ごとの合わせ先 [{ lid, via: "pick"|"alias"|"kakou"|"name"|"minus"|"none"|"" }] */
     function pairOf(gr, o) {
-      const ls = Object.entries(o.lines || {});
+      const ls = Object.entries(o.lines || {}), kakou = kakouSlip(gr);
       return gr.rows.map(r => {
         if (r.pick === "none") return { lid: "", via: "none" };
         if (r.pick && (o.lines || {})[r.pick]) return { lid: r.pick, via: "pick" };
@@ -490,6 +502,7 @@ export function openImport({ sups, getOrders, me, hand = false }) {
         if (hit) return { lid: hit[0], via: "alias" };
         if (isKakou(o) && ls.length === 1 && !NOT_ITEM.test(String(r.spec || ""))) return { lid: ls[0][0], via: "kakou" };
         if (!checksOrd(o)) return { lid: "", via: "" };   // めっき（品名をくらべない）
+        if (kakou) { const sl = sameSpecLine(o, r); return sl ? { lid: sl, via: "name" } : { lid: "", via: "" }; }   // 加工の納品書（型切・レーザー・一式 などの行がある）は、材料の品物に自動で当てない。品名がそろえて同じならよい（12/16 小野建：SS400 とサイズの数字で、縞板がアングル・チャンネルに当たった）
         let best = "", top = 0;
         for (const [lid, l] of ls) {
           if (!sameThing(l.spec, r.spec)) continue;
@@ -563,12 +576,16 @@ export function openImport({ sups, getOrders, me, hand = false }) {
       if (!off && !cx && !part) return `${pk.some(x => x.st === "a" || x.st === "p") ? "のこりが全部届いた" : "全部届いた"}（${on.length}品）`;
       return `${on.length}品が届いた${part ? `（うち${part}品は一部）` : ""}${off ? `・${off}品はまだ` : ""}${cx ? `・${cx}品は取り消し` : ""}`;
     }
-    const pickSumLine = pk => { const t = pickSum(pk); return t ? `入れると：${t}` : "この納品書で届いた品物にチェックしてください"; };
+    /** 品物は分けない（12/16）：入れる先をえらんだときだけ（入れる先が変わったら、えらびなおし） */
+    const noneOf = gr => !!gr.lpNone && gr.lpNone === gr.dest;
+    const NONE_SUM = "入れると：金額と明細だけ入ります（この注文の品物は、どれも「届いた」にしません。届いたら、あとで「届いた」を押せます）";
+    const pickSumLine = (pk, gr) => { if (gr && noneOf(gr)) return NONE_SUM; const t = pickSum(pk); return t ? `入れると：${t}` : "この納品書で届いた品物にチェックしてください"; };
     function pickErr(gr) {
       const pk = pickOf(gr);
       if (!pk) return "";
+      if (noneOf(gr)) return "";   // 品物は分けない（12/16）
       for (const x of pk) if (!x.att && x.on) { const q = toPrice(x.qty); if (q == null || !(q > 0)) return `「${x.l.spec}」の届いた数を入れてください`; }
-      return pk.some(x => x.on) ? "" : "この納品書で届いた品物にチェックしてください（のっていない品物は「まだ」のまま）";
+      return pk.some(x => x.on) ? "" : "この納品書で届いた品物にチェックするか、上の「品物は分けない」にチェックしてください（のっていない品物は「まだ」のまま）";
     }
     function pickHTML(gr) {
       const pk = pickOf(gr);
@@ -587,8 +604,9 @@ export function openImport({ sups, getOrders, me, hand = false }) {
       return `<div class="lp-box">
           <h5>この納品書で届いた品物</h5>
           <p class="hint">「注文の品物とくらべる」で合った品物にチェックしています。チェックした品物が「届いた」になります（数が足りなければ一部届いた）。のっていない品物は「まだ」のままです。</p>
-          ${pk.map(row).join("")}
-          <p class="lp-sum" data-lpsum>${esc(pickSumLine(pk))}</p>
+          <label class="lp-ck lp-none"><input type="checkbox" data-lpnone${noneOf(gr) ? " checked" : ""}><span><b>品物は分けない</b>（一式の納品書・加工の納品書など。金額と明細だけ入れて、この注文の品物は、どれも「届いた」にしない）</span></label>
+          ${noneOf(gr) ? "" : pk.map(row).join("")}
+          <p class="lp-sum" data-lpsum>${esc(pickSumLine(pk, gr))}</p>
         </div>`;
     }
     /** 伝票番号が、先に「届いた」で入れた送り状・手配連絡表の番号と同じ（12/12 ②）：入れる先がその注文なら「合いました」。ほかの注文なら「この注文に入れる」 */
@@ -610,6 +628,10 @@ export function openImport({ sups, getOrders, me, hand = false }) {
     function whichHTML(gr, hs) {
       const cur = hs.find(o => o.id === gr.dest);
       if (hs.length < 2 || !cur || gotNoMatch(cur, gr.no).length) return "";   // 伝票番号で合ったときは「合いました」だけ
+      if (kakouSlip(gr) && isKakou(cur)) {   // 加工の納品書（12/16）：加工品の注文の中からえらんだことを知らせる（材料の注文のほうが「合う」とは出さない）
+        const n = hs.filter(isKakou).length;
+        return `<p class="hint${n > 1 ? " warn" : ""}">加工の納品書なので、同じ注番・同じ材料屋の加工品の注文${n > 1 ? `（${n}つ）から、納品書の日付までにたのんだ、品名がいちばん合う注文（同じなら、まだ届いていない、いちばん古い注文）` : ""}をえらびました。${n > 1 ? "どの注文か、たしかめてください。ほかの加工品の注文の分ものっていれば、下の「ほかにもあります」でチェックできます。" : ""}</p>`;
+      }
       const sc = o => matchScore(o, gr.rows), best = bestOrder(hs, gr.rows), top = sc(best);
       if (hs.filter(o => sc(o) === top).length > 1) return `<p class="hint warn">同じ注番・同じ材料屋の注文が ${hs.length}つ あります。品名では見分けられないので、どの注文か、たしかめてください。</p>`;
       if (cur === best) return `<p class="hint">同じ注番・同じ材料屋の注文が ${hs.length}つ あります。品名とサイズがいちばん合う注文（${esc(linesShort(best))}）をえらびました。</p>`;
@@ -916,7 +938,7 @@ export function openImport({ sups, getOrders, me, hand = false }) {
         gr.lp = gr.lp || {};
         gr.lp[t.dataset.lpq] = { ...(gr.lp[t.dataset.lpq] || {}), on: true, qty: t.value.trim() };
         const s = t.closest(".lp-box") && t.closest(".lp-box").querySelector("[data-lpsum]"), pk = pickOf(gr);
-        if (s && pk) s.textContent = pickSumLine(pk);
+        if (s && pk) s.textContent = pickSumLine(pk, gr);
         return;
       }
       if (t.dataset.rf) {
@@ -957,6 +979,7 @@ export function openImport({ sups, getOrders, me, hand = false }) {
       if (gr && t.dataset.rpair != null) { const r = gr.rows[Number(t.dataset.rpair)]; if (r) { r.pick = t.value || undefined; if (r.learn == null) r.learn = true; refresh(); } return; }
       if (gr && t.dataset.rlearn != null) { const r = gr.rows[Number(t.dataset.rlearn)]; if (r) r.learn = t.checked; return; }
       // この納品書で届いた品物（12/12）：チェック・取り消すわけ。届いた数は、打っているときに入れてある
+      if (gr && "lpnone" in t.dataset) { gr.lpNone = t.checked ? gr.dest : ""; refresh(); return; }   // 品物は分けない（12/16）
       if (gr && t.dataset.lpon) { gr.lp = gr.lp || {}; gr.lp[t.dataset.lpon] = { ...(gr.lp[t.dataset.lpon] || {}), on: t.checked }; if (t.checked && gr.lcx) delete gr.lcx[t.dataset.lpon]; refresh(); return; }
       if (gr && t.dataset.lpcxw) { (gr.lcx = gr.lcx || {})[t.dataset.lpcxw] = t.value; return; }
       if (gr && t.dataset.lpq) return;
@@ -1022,9 +1045,9 @@ export function openImport({ sups, getOrders, me, hand = false }) {
           const item = { orderId: o.id, created, arrived: o.status === "wait", amount: np ? 0 : sumOf(gr), chuban: o.chuban, sup: o.supplier, no: gr.no || "" };
           // この納品書で届いた品物（12/12）：チェックした品物と届いた数（もう「届いた」の品物は、この紙をつけるだけ）・いっしょに取り消す品物
           const pk = created ? null : pickOf(gr);
-          const pick = pk ? { lines: Object.fromEntries(pk.filter(x => x.on).map(x => [x.lid, x.att ? null : toPrice(x.qty)])), cancel: Object.fromEntries(pk.filter(x => !x.on && x.cx).map(x => [x.lid, x.cx])) } : {};
+          const pick = pk && noneOf(gr) ? { lines: {}, cancel: {} } : pk ? { lines: Object.fromEntries(pk.filter(x => x.on).map(x => [x.lid, x.att ? null : toPrice(x.qty)])), cancel: Object.fromEntries(pk.filter(x => !x.on && x.cx).map(x => [x.lid, x.cx])) } : {};
           if (pick.cancel && Object.keys(pick.cancel).length) item.cx = pick.cancel;   // まとめて取り消すときに、もどす
-          const pickText = pk ? pickSum(pk) : "";
+          const pickText = pk ? (noneOf(gr) ? "品物は分けない（金額と明細だけ）" : pickSum(pk)) : "";
           // AI が読んだ材料屋（紙の字）と、取りこみの画面の材料屋（11/25：あとで、どうしてこの注文に入ったかを、しらべられるように）
           if (gr.supRaw) item.readSup = String(gr.supRaw).slice(0, 60);
           if (gr.supId) item.slipSup = gr.supId;
