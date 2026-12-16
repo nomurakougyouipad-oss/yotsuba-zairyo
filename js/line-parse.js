@@ -111,6 +111,33 @@ export function findPlace(texts, places) {
   return "";
 }
 
+/** メモから、注文の文にもう入っている行を外す（12/16 野村さん：LINE の注文で、決まり文句3行と東方工場の行が、注文の文に2回出ていた）。
+ *  外すのは：事務所の決まり文句（⚙ 設定 officeInfo.phrases）と同じ行・届け先の文（placeText）と同じになる行（2行に分かれていても、つなげて同じなら）・
+ *  そのすぐ上下の「＝＝＝」だけの行。くらべるときは空白を見ない。→ { memo, phrases（外した決まり文句の行の数）, place（届け先の行を外したか） } */
+export function cleanMemo(memo, { phrases = "", placeText = "" } = {}) {
+  const K = s => nfkc(s).replace(/\s+/g, "");
+  const SEP = /^[=\-ー─━_*~〜・]{3,}$/;
+  const lines = String(memo ?? "").split(/\r?\n/), ks = lines.map(K), drop = lines.map(() => false);
+  const ph = new Set(String(phrases || "").split(/\r?\n/).map(K).filter(Boolean));
+  let nPh = 0, place = false;
+  ks.forEach((k, i) => { if (k && ph.has(k)) { drop[i] = true; nPh++; } });
+  const pt = K(placeText);
+  for (let i = 0; pt && !place && i < ks.length; i++) {
+    if (!ks[i] || drop[i]) continue;
+    let acc = "";
+    for (let j = i; j < ks.length; j++) {
+      acc += ks[j];
+      if (acc === pt) { for (let x = i; x <= j; x++) drop[x] = true; place = true; break; }
+      if (!pt.startsWith(acc)) break;
+    }
+  }
+  const near = (i, d) => { for (let j = i + d; j >= 0 && j < ks.length; j += d) if (ks[j]) return j; return -1; };
+  const sep = ks.map(k => SEP.test(k));
+  sep.forEach((s, i) => { if (s && [near(i, -1), near(i, 1)].some(j => j >= 0 && drop[j] && !sep[j])) drop[i] = true; });
+  const kept = lines.filter((l, i) => !drop[i]).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { memo: nPh || place ? kept : String(memo ?? ""), phrases: nPh, place };
+}
+
 /* ---------- 注文先の名前をそろえる ---------- */
 /** 比べる形：会社の種類・御中・様・さんをとる */
 export const supKey = s => nfkc(s).replace(/株式会社|有限会社|合同会社|\(株\)|\(有\)|㈱|㈲|御中|様|さん/g, " ").replace(/\s+/g, " ").trim();

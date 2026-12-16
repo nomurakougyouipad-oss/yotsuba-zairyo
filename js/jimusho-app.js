@@ -2294,7 +2294,7 @@ export function startOfficeApp(main, me) {
       navGo(() => { st.sheet = { kind: "form" }; openKakouOrder({ sups: st.sups, places: st.places, units: unitsList(), me, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); waitOpen(id); } }); });
     }
     else if (t.id === "lineBtn") {
-      navGo(() => { st.sheet = { kind: "form" }; openLineOrder({ sups: st.sups, places: st.places, catalog: st.catalog, me, zaiko: { getZ: zkZ, place: ZK_PLACE, pname: ZK_PNAME[ZK_PLACE] }, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); navGo(() => openOrder(id)); } }); });
+      navGo(() => { st.sheet = { kind: "form" }; openLineOrder({ sups: st.sups, places: st.places, catalog: st.catalog, me, info: st.info, zaiko: { getZ: zkZ, place: ZK_PLACE, pname: ZK_PNAME[ZK_PLACE] }, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); navGo(() => openOrder(id)); } }); });
     }
     else if (t.id === "azBtn") navGo(() => openAz());   // 預かりの台帳（11/2）
     else if (t.id === "zkBtn" || "zkbox" in d) navGo(() => openZk());   // 工場の在庫の台帳（12/4）

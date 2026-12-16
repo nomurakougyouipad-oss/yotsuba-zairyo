@@ -15,7 +15,7 @@ import { normalizeChuban } from "./kouji.js";
 import { watchJobs, CHUBAN_RE } from "./nippo.js";
 import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
-import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, maskTel, headsOf, supKey } from "./line-parse.js";
+import { parseLineText, parseKibou, findPlace, cleanMemo, matchSupplier, aliasToLearn, maskTel, headsOf, supKey } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
 import { zkMatch, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
@@ -51,7 +51,7 @@ const itemLines = text => {
 /** LINE・電話の注文を入れる画面を開く
  *  opts = { sups: 材料屋 {id: {...}}, places: 届け先 {id: {...}}, catalog: 品物一覧（normCatalog）, me: {name}, onPlaced(注文の番号) } */
 /** zaiko＝{ getZ()（工場の在庫のデータ）, place, pname }（12/4：工場の在庫から出す。ないときは出さない） */
-export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
+export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info }) {
   // この画面で足した材料屋・読みかえも入れるので、写しを持つ
   const supMap = Object.fromEntries(Object.entries(sups || {}).map(([id, s]) => [id, { ...s }]));
   const supList = Object.entries(supMap).filter(([, s]) => !s.hidden).sort(byOrder);
@@ -312,11 +312,15 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       const pl = findPlace([r.basho, r.kibou, r.memo, r.items], placeList);
       if (pl) setPlace(pl);
       else if (r.basho) { setPlace(FREE_PLACE); setFree(p, "basho", r.basho); notes.push(`届け先「${r.basho}」は届け先の一覧にないので、「ほか（手で書く）」に入れました。たしかめてください`); }   // 11/27
-      g("#fMemo").value = r.memo;
+      // メモ：注文の文にもう入っている行（事務所の決まり文句・えらんだ届け先の文・まわりの「＝＝＝」）は入れない（12/16 野村さん：2回出ていた）
+      const cm = cleanMemo(r.memo, { phrases: (info || {}).phrases, placeText: f.basho && f.basho !== FREE_PLACE ? ((places || {})[f.basho] || {}).text : "" });
+      g("#fMemo").value = cm.memo;
+      const dropped = [cm.phrases ? `決まり文句 ${cm.phrases}行` : "", cm.place ? "届け先の行" : ""].filter(Boolean);
       ph.paint();   // メモに、ほかの届け先の名前があれば知らせる（12/16）
       const got = [g("#fSup").value, r.chuban, r.items].filter(Boolean).length;
       hint.innerHTML = esc(got === 3 ? "読み取りました。下の欄をたしかめてください。" : "一部だけ読み取れました。足りない欄を入れてください。") +
-        (k && k !== "最短" ? esc(`（希望日 ${kibouText(k)}）`) : "") + notes.map(n => `<br>${esc(n)}`).join("");
+        (k && k !== "最短" ? esc(`（希望日 ${kibouText(k)}）`) : "") + notes.map(n => `<br>${esc(n)}`).join("") +
+        (dropped.length ? `<br><span class="muted">${esc(`メモから ${dropped.join("・")}を外しました（注文の文に、もう入っているので）`)}</span>` : "");
       hint.className = "hint " + (got === 3 && !notes.length ? "ok" : "warn");
     };
     g("#doParse").addEventListener("click", doParse);
