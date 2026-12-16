@@ -22,6 +22,7 @@ import { normCatalog, openItem, buildSpec, dropHidden, lineText, loadCart, saveC
 import { yen, linePrice, priceText, reqMoney, deliverPlan, lineStates, waitText } from "./chumon.js";
 import { attachHTML, fillPhotos, deletePhoto, openWebSearch } from "./shashin.js";
 import { initNav, go as navGo, back as navBack, peek as navPeek } from "./modoru.js";
+import { wirePlaceHint } from "./basho.js";
 import { ZK_PLACE, zvHTML, zvListHTML, zvTabsHTML, zvAtText, zvClick } from "./zaiko.js";
 
 const CAT_KEY = "yotsuba-zairyo-cat";   // さいごに見た種類（この端末だけ）
@@ -161,6 +162,9 @@ export function startGenbaApp(main, me) {
     <div id="gBody" class="stack"></div>
     <div id="cartBar" class="cartbar" hidden></div>`;
   const body = $("#gBody", main), bar = $("#cartBar", main);
+  // 届け先の知らせ（12/16 野村さん 案A）：メモ・品物のメモに「東方工場」など、ほかの届け先の名前があって、届け先がいちばん上のままなら知らせる（勝手には切りかえない）
+  const ph = wirePlaceHint(main, { attr: "basho", list: () => placeList(), cur: () => bashoId(), inputs: "#cMemo",
+    texts: () => [["メモ", ($("#cMemo", body) || {}).value ?? st.cart.form.memo], ...st.cart.lines.map(l => ["品物のメモ", l.note])] });
 
   function draw() {
     const shown = st.tab === "cart" || st.tab === "done" ? "tanomu" : st.tab;
@@ -296,6 +300,7 @@ export function startGenbaApp(main, me) {
       <section class="card ph-sec"><h3>どこに届ける？</h3>
         <div class="pick grid2" id="bashoPick">${st.places === null ? '<p class="muted">読んでいます…</p>'
           : placeList().map(([id, p]) => `<button type="button" data-basho="${esc(id)}" aria-pressed="${id === bid}">${esc(p.name)}</button>`).join("")}</div>
+        <div data-phbox="basho">${ph.html()}</div>
       </section>
 
       <section class="card ph-sec"><h3>材料屋にもう連絡した？</h3>

@@ -28,7 +28,7 @@ import { openAzukari, azItems, lineSpec } from "./azukari.js";
 import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen, zkForOrder } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
-import { placePickHTML, onFreeInput } from "./basho.js";
+import { placePickHTML, onFreeInput, placeHintOf, placeHintHTML } from "./basho.js";
 import { initNav, go as navGo, back as navBack, pushSnap, snapNow } from "./modoru.js";
 
 /** 一覧・注文の画面の小さい印（加工品・見積から。10/15） */
@@ -207,7 +207,7 @@ export function startOfficeApp(main, me) {
     pick: {},        // 依頼ごとの、品物にえらんだ材料屋 {依頼id: {品物id: 材料屋id}}（「注文した」までは、この画面だけ）
     kib: {},         // 依頼ごとの、品物ごとに変えた希望日 {依頼id: {品物id: "最短" | "YYYY-MM-DD"}}（11/10。「注文した」までは、この画面だけ）
     gnote: {},       // 依頼ごとの、材料屋へのひとこと {依頼id: {まとまり: 文}}（11/10。はじめは現場のメモ）
-    kibAsk: "", skipAsk: "", skipWhy: "", gplace: {}, placeAsk: "",   // gplace＝まとまりごとに変えた届け先 {依頼: {まとまり: {id, free}}}・placeAsk＝届け先を変えているまとまり（11/27）   // 希望日を変えている品物・「注文しない」をたしかめている品物（"依頼id/品物id"）と理由（11/10）
+    kibAsk: "", skipAsk: "", skipWhy: "", gplace: {}, placeAsk: "", phSkip: {},   // gplace＝まとまりごとに変えた届け先 {依頼: {まとまり: {id, free}}}・placeAsk＝届け先を変えているまとまり（11/27）   // 希望日を変えている品物・「注文しない」をたしかめている品物（"依頼id/品物id"）と理由（11/10）
     openId: "",      // いま中身を出している依頼
     cxAsk: "", cxReason: "",   // 「取り消し」をたしかめている依頼と、書いている理由（10/14）
     rsAsk: "",                 // 「取り消しをもどす」をたしかめている依頼
@@ -664,11 +664,20 @@ export function startOfficeApp(main, me) {
     const p = (st.places || {})[g.id] || {};
     return { id: g.id, free: g.free || "", changed: g.id !== r.bashoId, basho: p.name || "", bashoText: p.text || "" };
   };
+  const placesSorted = () => Object.entries(st.places || {}).filter(([, p]) => p && !p.hidden).sort(([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999));
+  /** まとまりの届け先の知らせ（12/16 野村さん 案A）：材料屋へのひとこと・現場のメモ・品物のメモに「東方工場」など、ほかの届け先の名前があって、
+   *  届け先がいちばん上のままなら「○○にする／このまま」をきく（勝手には切りかえない） */
+  const gHintHTML = (r, key) => {
+    const g = groupsOf(r).groups.find(x => x.key === key), ids = g ? g.ids : [], note = noteOf(r, key), memo = r.memo || "";
+    const texts = [[note === memo ? "現場のメモ" : "材料屋へのひとこと", note], ...(note !== memo ? [["現場のメモ", memo]] : []), ...ids.map(id => ["品物のメモ", (r.lines[id] || {}).note])];
+    return placeHintHTML(placeHintOf(placesSorted(), gPlaceOf(r, key).id, texts, (st.phSkip[r.id] || {})[key] || []), "gbasho");
+  };
   /** まとまりの届け先の札と、変える所（届け先のボタン＋「ほか（手で書く）」） */
   const gPlaceHTML = (r, key) => {
     const pl = gPlaceOf(r, key), K = esc(key), open = st.placeAsk === `${r.id}|${key}`;
-    const list = Object.entries(st.places || {}).filter(([, p]) => p && !p.hidden).sort(([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999));
+    const list = placesSorted();
     return {
+      hint: `<div data-phbox="gbasho" data-gkey="${K}">${gHintHTML(r, key)}</div>`,
       tag: `<button type="button" class="g-tag g-ptag${pl.changed ? " kib-on" : ""}" data-gplace="${K}" aria-expanded="${open}">届け先 ${esc(pl.id === FREE_PLACE ? pl.basho || "（書いてください）" : pl.basho || "なし")}（変える）</button>`,
       box: open ? `<div class="g-place" data-gkey="${K}"><span class="lab">この注文の届け先${pl.changed ? "（現場がえらんだ届け先から変えました）" : "（はじめは現場がえらんだ届け先）"}</span>${placePickHTML(list, pl.id, { attr: "gbasho", free: pl.free })}</div>` : "",
     };
@@ -911,7 +920,7 @@ export function startOfficeApp(main, me) {
         // 材料屋のアプリで受ける材料屋（2回目・2-2）：「アプリに送る」で注文がとどく（持ち主 B）
         if (isAppSup(s)) return `
           <div class="group">
-            <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">材料屋のアプリ</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}
+            <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">材料屋のアプリ</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}${gp.hint}
             <ul class="g-lines">${ids.map(id => { const l = zkOpenLine(r.lines[id]), n = Object.keys(l.photos || {}).length;
               return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}${zkHintHTML(r, id)}</li>`; }).join("")}</ul>
             ${note}
@@ -923,7 +932,7 @@ export function startOfficeApp(main, me) {
           </div>`;
         return `
           <div class="group">
-            <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">${esc(s.to || "御中")}</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}
+            <div class="g-head"><span class="sup">${esc(s.name)}</span><span class="g-tag">${esc(s.to || "御中")}</span>${kTag}${gp.tag}<span class="hint g-n">${ids.length}点</span></div>${gp.box}${gp.hint}
             <ul class="g-lines">${ids.map(id => { const l = zkOpenLine(r.lines[id]), n = Object.keys(l.photos || {}).length;
               return `<li>${esc(lineText(l))}${n ? ` <span class="tag">写真${n}枚は別に送る</span>` : ""}${l.link ? ` <span class="tag">リンクつき</span>` : ""}${azRowHTML(r, sid, id)}${zkHintHTML(r, id)}</li>`; }).join("")}</ul>
             ${note}
@@ -983,7 +992,11 @@ export function startOfficeApp(main, me) {
       // 材料屋へのひとこと・「注文しない」の理由（11/10）：書いたら覚えておく（かきなおしても消えないように）
       w.addEventListener("input", e => {
         const n = e.target.closest("[data-gnote]");
-        if (n) (st.gnote[r.id] || (st.gnote[r.id] = {}))[n.dataset.gnote] = n.value;
+        if (n) {
+          (st.gnote[r.id] || (st.gnote[r.id] = {}))[n.dataset.gnote] = n.value;
+          const hb = w.querySelector(`[data-phbox="gbasho"][data-gkey="${CSS.escape(n.dataset.gnote)}"]`);   // 届け先の知らせをかきなおす（12/16）
+          if (hb) hb.innerHTML = gHintHTML(r, n.dataset.gnote);
+        }
         if (e.target.closest("[data-skipwhy]")) st.skipWhy = e.target.value;
         // まとまりの届け先を手で書く（11/27）：書いた字を覚えて、見本と札をかきなおす
         const fp = e.target.closest('[data-freeplace="gbasho"]');
@@ -1011,7 +1024,7 @@ export function startOfficeApp(main, me) {
   /** 中身の画面で押したとき */
   async function onPanelClick(e, w) {
     const t = e.target.closest("[data-redit],[data-gcopy],[data-gsend],[data-gorder],[data-gapp],[data-ocancel],[data-ocyes],[data-ocno],[data-chuban],[data-azw]," +
-      "[data-kibask],[data-kibset],[data-kibclose],[data-skipask],[data-skipyes],[data-skipno],[data-unskip],[data-gplace],[data-gbasho],[data-zkask],[data-zkyes],[data-zkno],[data-zkback]");
+      "[data-kibask],[data-kibset],[data-kibclose],[data-skipask],[data-skipyes],[data-skipno],[data-unskip],[data-gplace],[data-gbasho],[data-phyes],[data-phno],[data-zkask],[data-zkyes],[data-zkno],[data-zkback]");
     if (!t || t.disabled) return;
     const r = (st.reqs || []).find(x => x.id === st.openId);
     if (!r) return;
@@ -1019,14 +1032,20 @@ export function startOfficeApp(main, me) {
     if (d.chuban) return copyChuban(d.chuban);   // ネットで買う（10/15）
     // まとまりの届け先を変える（11/27）
     if (d.gplace) { st.placeAsk = st.placeAsk === `${r.id}|${d.gplace}` ? "" : `${r.id}|${d.gplace}`; return openReq(r.id, true); }
-    if (d.gbasho) {
+    if (d.gbasho || d.phyes === "gbasho") {   // 届け先のボタン・届け先の知らせの「○○にする」（12/16）
+      const gb = d.gbasho || d.pid;
       const key = t.closest("[data-gkey]").dataset.gkey, m = (st.gplace[r.id] = st.gplace[r.id] || {}), prev = m[key] || {};
-      m[key] = { id: d.gbasho, free: prev.free || "" };
-      if (d.gbasho === r.bashoId && !prev.free) delete m[key];   // 依頼の届け先にもどした
-      if (d.gbasho !== FREE_PLACE) st.placeAsk = "";
+      m[key] = { id: gb, free: prev.free || "" };
+      if (gb === r.bashoId && !prev.free) delete m[key];   // 依頼の届け先にもどした
+      if (gb !== FREE_PLACE) st.placeAsk = "";
       openReq(r.id, true);
-      if (d.gbasho === FREE_PLACE) { const inp = document.querySelector(`[data-gkey="${CSS.escape(key)}"] [data-freeplace]`); if (inp) inp.focus(); }
+      if (gb === FREE_PLACE) { const inp = document.querySelector(`[data-gkey="${CSS.escape(key)}"] [data-freeplace]`); if (inp) inp.focus(); }
       return;
+    }
+    if (d.phno === "gbasho") {   // 届け先の知らせの「このまま」：このまとまりでは、その届け先をもう知らせない（12/16）
+      const key = t.closest("[data-gkey]").dataset.gkey, m = (st.phSkip[r.id] = st.phSkip[r.id] || {});
+      (m[key] = m[key] || []).push(d.pid);
+      return openReq(r.id, true);
     }
     // 品物の希望日を変える（11/10）
     if (d.kibask) { st.kibAsk = st.kibAsk === `${r.id}/${d.kibask}` ? "" : `${r.id}/${d.kibask}`; st.skipAsk = ""; return openReq(r.id, true); }

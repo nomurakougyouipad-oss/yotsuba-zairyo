@@ -662,6 +662,7 @@ ul.plain{margin:0;padding-left:1.2em}
 .ef-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .ef-grid #eJob{grid-column:1/-1;margin:0}
 .ef-grid #eJob:empty{display:none}
+.ef-grid [data-phbox]:empty{display:none}
 .ef-grid .wide{grid-column:1/-1}
 /* 長い字が切れないように、折りかえして全部見せる欄（件名・メモ・品物のメモ）。10/14 */
 .oneline{field-sizing:content;min-height:40px;resize:vertical;line-height:1.5;white-space:pre-wrap;word-break:break-all}
@@ -811,6 +812,10 @@ ul.plain{margin:0;padding-left:1.2em}
 /* 届け先を手で書く（11/27） */
 .free-place{display:flex;flex-direction:column;gap:4px;margin-top:6px}
 .free-place .inp{min-height:44px}
+/* 届け先の知らせ（12/16 メモに「東方工場」などがあって、届け先がいちばん上のまま） */
+.place-hint{border:2px solid var(--amber);border-radius:8px;padding:8px 10px;margin:8px 0;display:flex;flex-direction:column;gap:6px}
+.place-hint .hint{margin:0}
+.place-hint .row{gap:8px;flex-wrap:wrap}
 /* 納品書の取りこみ：ちがう材料屋の注文をえらんだとき（11/25） */
 .sup-warn{border:2px solid var(--amber);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:14px;color:var(--amber)}
 .sup-warn p{margin:0 0 6px}

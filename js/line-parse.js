@@ -99,9 +99,12 @@ const placeWords = name => {
   if (short && short !== n && short.length >= 2) w.push(short);
   return w;
 };
-/** 文の中から届け先をさがす。places = [[id, {name}]]（並び順）。見つからなければ "" */
+/** 品物の届け先ではない行（書類・請求書などの送り先。「納品書類は松前工場事務所2Fまでお届けください」など）。
+ *  12/16 YY23018：東方工場の注文で、この行の「松前工場」を届け先にした（js/basho.js の知らせでも見ない） */
+export const PLACE_DOC_LINE = /書類|請求|伝票|納品書|領収|見積書/;
+/** 文の中から届け先をさがす。places = [[id, {name}]]（並び順）。見つからなければ ""。書類の送り先の行（PLACE_DOC_LINE）は見ない */
 export function findPlace(texts, places) {
-  for (const t of texts.map(clean).filter(Boolean)) {
+  for (const t of texts.map(x => String(x ?? "").split(/\r?\n/).filter(l => !PLACE_DOC_LINE.test(nfkc(l))).map(clean).join(" ").trim()).filter(Boolean)) {
     const hit = places.find(([, p]) => placeWords(p.name).some(w => t.includes(w)));
     if (hit) return hit[0];
   }

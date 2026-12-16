@@ -12,6 +12,7 @@ import { esc, zenkana, toast, openSheet } from "./common.js";
 import { fmtQty, kibouText } from "./tanomu.js";
 import { toPrice, FREE_PLACE, PLACE_MAX, freePlace } from "./chumon.js";
 import { getJob } from "./nippo.js";
+import { wirePlaceHint } from "./basho.js";
 
 const CHUBAN = /^[A-Z]{2}\d{5}$/;
 const normChuban = s => {
@@ -50,6 +51,7 @@ function headHTML(x, places, staff, { free = false } = {}) {   // free＝届け�
         ${plist.map(([id, p]) => `<option value="${esc(id)}"${p.name === x.basho ? " selected" : ""}>${esc(p.name)}</option>`).join("")}
         ${free ? `<option value="${FREE_PLACE}"${isFree ? " selected" : ""}>ほか（手で書く）</option>` : ""}</select></label>
       ${free ? `<div class="mini wide free-place" id="eBashoBox"${isFree ? "" : " hidden"}><input id="eBashoFree" class="inp" maxlength="${PLACE_MAX}" value="${esc(isFree ? x.basho : "")}" placeholder="例 ○○株式会社 △△工場" aria-label="届け先を書く" autocomplete="off"><p class="hint" id="eBashoPrev">${esc(freePrev(isFree ? x.basho : ""))}</p></div>` : ""}
+      <div class="wide" data-phbox="ebasho"></div>
       <label class="mini">注文者<select id="eChumon" class="inp">${staff.map(n => `<option${n === x.chumonsha ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       <label class="mini">担当者<input id="eTantou" class="inp" maxlength="20" autocomplete="off" value="${esc(x.tantou || "")}"></label>
       <label class="mini wide">メモ<textarea id="eMemo" class="inp oneline" rows="2" maxlength="500">${esc(x.memo || "")}</textarea></label>
@@ -168,6 +170,15 @@ function wireJob(w, x) {
   }
 }
 
+/** 届け先の知らせ（12/16 野村さん 案A）：メモ・品物のメモに「東方工場」など、ほかの届け先の名前があって、届け先がいちばん上のままなら知らせる（勝手には切りかえない） */
+function wireHint(w, places) {
+  const g = s => w.querySelector(s), sel = g("#eBasho");
+  const list = () => Object.entries(places || {}).filter(([, p]) => p && !p.hidden).sort(([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999));
+  const texts = () => [["メモ", g("#eMemo").value], ...[...w.querySelectorAll("[data-ef=\"note\"]")].map(n => ["品物のメモ", n.value])];
+  wirePlaceHint(w, { attr: "ebasho", list, cur: () => sel.value, texts, inputs: "#eMemo,[data-ef=\"note\"],#eBasho",
+    choose: id => { sel.value = id; sel.dispatchEvent(new Event("change", { bubbles: true })); } }).paint();
+}
+
 const logKey = path => push(ref(db, path)).key;
 
 /* ==================== 依頼を直す ==================== */
@@ -197,6 +208,7 @@ export async function openReqEdit({ r, orders, places, units, me, onDone }) {
   openSheet(html, p => {
     const w = p.querySelector("#editWrap"), err = w.querySelector("#eErr");
     wireJob(w, r);
+    wireHint(w, places);
     let n = 0;
     w.addEventListener("click", async e => {
       const del = e.target.closest("[data-edel]");
@@ -285,6 +297,7 @@ export async function openOrderEdit({ o, r, places, units, me, onDone }) {
   openSheet(html, p => {
     const w = p.querySelector("#editWrap"), err = w.querySelector("#eErr");
     wireJob(w, o);
+    wireHint(w, places);
     w.addEventListener("click", async e => {
       if (e.target.closest("#eBack")) { onDone(); return; }
       if (!e.target.closest("#eSave")) return;

@@ -14,7 +14,7 @@ import { watchJobs, CHUBAN_RE, NOT_PERSON } from "./nippo.js";
 import { errorText } from "./touroku.js";
 import { okFiles, uploadFile, removeUploaded, sizeText } from "./fairu.js";
 import { isAppSup } from "./chumon.js";
-import { placePickHTML, pickPlace, onFreeInput, placeOf } from "./basho.js";
+import { placePickHTML, pickPlace, onFreeInput, placeOf, wirePlaceHint } from "./basho.js";
 
 export const byOrder = ([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999);
 const MATS = ["SS400", "SUS304", "SUS316L", "SPHC", "SPCC", "SECC", "A5052", "SGP", "STK400", "STKR400"];   // 材質の候補（ほかも書ける）
@@ -250,7 +250,7 @@ export function openKakouOrder({ sups, places, units, me, onPlaced }) {
           <div class="pick"><button type="button" data-kibou="最短" aria-pressed="true">最短</button><button type="button" data-kibou="__date" aria-pressed="false">日付をえらぶ</button></div>
           <input id="kDate" class="inp" type="date" aria-label="納入希望日" hidden></div>
         <div class="field"><span class="lab">届け先</span>
-          ${placePickHTML(placeList, f.basho, { attr: "basho" })}<p class="err" id="eBasho"></p></div>
+          ${placePickHTML(placeList, f.basho, { attr: "basho" })}<p class="err" id="eBasho"></p><div data-phbox="basho"></div></div>
         <div class="two">
           <div class="field"><label for="kChu">注文者（たのんだ人）</label>
             <input id="kChu" class="inp" list="kStaffList" maxlength="20" autocomplete="off" value="${esc(me.name || "")}"><datalist id="kStaffList"></datalist></div>
@@ -293,6 +293,8 @@ export function openKakouOrder({ sups, places, units, me, onPlaced }) {
       }
     });
     p.addEventListener("input", e => { if (onFreeInput(e)) g("#eBasho").textContent = ""; });   // 届け先を手で書く欄（11/27）
+    // メモに「東方工場」など、ほかの届け先の名前があって、届け先がいちばん上のままなら知らせる（12/16 野村さん 案A。勝手には切りかえない）
+    wirePlaceHint(p, { attr: "basho", list: () => placeList, cur: () => f.basho, texts: () => [["メモ", g("#kMemo").value]], inputs: "#kMemo" });
     g("#kDate").addEventListener("change", e => { f.kibou = e.target.value; });
     g("#kSup").addEventListener("change", () => { g("#eSup").textContent = ""; });
 

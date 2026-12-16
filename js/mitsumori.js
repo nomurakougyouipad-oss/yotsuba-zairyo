@@ -19,7 +19,7 @@ import { normalizeChuban } from "./kouji.js";
 import { CHUBAN_RE } from "./nippo.js";
 import { errorText } from "./touroku.js";
 import { companyLines, yen, toPrice, COMPANY, pdfLine, kibouOrder } from "./chumon.js";
-import { placePickHTML, pickPlace, onFreeInput, placeOf } from "./basho.js";
+import { placePickHTML, pickPlace, onFreeInput, placeOf, placeHintOf, placeHintHTML } from "./basho.js";
 import { pdfName } from "./pdf.js";
 import { filesOf, okFiles, uploadFile, removeUploaded, sizeText, downloadFiles } from "./fairu.js";
 import { byOrder, unitsOr, sendWord, itemsFieldHTML, wireItems, readItems, rowsToLines, linesToRows, filePickHTML, wireFilePick, uploadPicked, wireChuban, fillStaff } from "./kakou.js";
@@ -459,6 +459,12 @@ function answerViewHTML(q, x) {
       return `<li>${esc(lineText(l))}　${r.kg != null && r.perKg != null ? `${esc(comma(r.kg))}kg × ${comma(r.perKg)}円/kg　` : ""}${r.price != null ? `@${comma(r.price)}円　` : ""}${r.amount != null ? `${yen(r.amount)}円` : ""}</li>`; }).join("")}</ul>` : ""}
     ${a.file ? `<div class="row"><button type="button" class="linkbtn" data-afdl="1">${esc(a.file.name)} をダウンロード</button></div>` : ""}`;
 }
+/** 届け先の知らせ（12/16 野村さん 案A）：見積依頼のメモ・返事のメモに「東方工場」など、ほかの届け先の名前があって、届け先がいちばん上のままなら知らせる（勝手には切りかえない） */
+function qHintHTML(q, ctx, cur) {
+  const ui = ctx.ui || {}, places = Object.entries(ctx.places || {}).filter(([, p]) => !p.hidden).sort(byOrder);
+  const a = ((q.sups || {})[ui.ordering] || {}).answer || {};
+  return placeHintHTML(placeHintOf(places, cur, [["見積依頼のメモ", q.memo], ["返事のメモ", a.memo]], ui.phSkip || []), "qbasho");
+}
 /** 「この見積で注文する」：届け先・納入希望日・注文者をきいて、注文する */
 function orderFormHTML(q, ctx) {
   const places = Object.entries(ctx.places || {}).filter(([, p]) => !p.hidden).sort(byOrder);
@@ -466,7 +472,7 @@ function orderFormHTML(q, ctx) {
   return `
     <div class="qorder stack">
       <div class="field"><span class="lab">届け先</span>
-        ${placePickHTML(places, places.length ? places[0][0] : "", { attr: "qbasho" })}</div>
+        ${placePickHTML(places, places.length ? places[0][0] : "", { attr: "qbasho" })}<div data-phbox="qbasho">${qHintHTML(q, ctx, places.length ? places[0][0] : "")}</div></div>
       <div class="field"><span class="lab">納入希望日</span>
         <div class="pick"><button type="button" data-qok="最短" aria-pressed="${!k}">最短</button><button type="button" data-qok="__date" aria-pressed="${!!k}">日付をえらぶ</button></div>
         <input class="inp" type="date" data-qodate aria-label="納入希望日" value="${esc(k)}"${k ? "" : " hidden"}></div>
@@ -605,7 +611,7 @@ export function wireQuote(w, ctx) {
     }, ex => { btn.disabled = false; btn.textContent = "返事を入れる"; prog.hidden = true; err.textContent = errorText(ex); });
   });
   w.addEventListener("click", e => {
-    const t = e.target.closest("[data-qcopy],[data-qsend],[data-qsent],[data-qaedit],[data-qaedno],[data-afout],[data-afdl],[data-qgo],[data-qgono],[data-qgoyes],[data-qbasho],[data-qok],[data-qedit],[data-qclose],[data-qcloseyes],[data-qcloseno],[data-qreopen],[data-qorder],[data-qtoggle],[data-qremove],[data-qaddsup],[data-qaddone],[data-qaddno],[data-qdecline]");
+    const t = e.target.closest("[data-qcopy],[data-qsend],[data-qsent],[data-qaedit],[data-qaedno],[data-afout],[data-afdl],[data-qgo],[data-qgono],[data-qgoyes],[data-qbasho],[data-phyes],[data-phno],[data-qok],[data-qedit],[data-qclose],[data-qcloseyes],[data-qcloseno],[data-qreopen],[data-qorder],[data-qtoggle],[data-qremove],[data-qaddsup],[data-qaddone],[data-qaddno],[data-qdecline]");
     if (!t || t.disabled) return;
     const q = ctx.getQuote();
     if (!q) return;
@@ -627,9 +633,20 @@ export function wireQuote(w, ctx) {
     } else if ("afdl" in d) {
       const sid = t.closest("[data-qs]").dataset.qs, f = q.sups[sid] && q.sups[sid].answer && q.sups[sid].answer.file;
       if (f) downloadFiles([f]).then(() => toast("「ダウンロード」に入れました"), ctx.onErr);
-    } else if (d.qgo) { ui.ordering = d.qgo; ui.editAns = ""; ctx.redraw(); }
+    } else if (d.qgo) { ui.ordering = d.qgo; ui.editAns = ""; ui.phSkip = []; ctx.redraw(); }
     else if ("qgono" in d) { ui.ordering = ""; ctx.redraw(); }
-    else if (d.qbasho) pickPlace(t.closest(".qorder"), "qbasho", d.qbasho);   // 届け先（「ほか（手で書く）」は書く欄を出す。11/27）
+    else if (d.qbasho) {   // 届け先（「ほか（手で書く）」は書く欄を出す。11/27）
+      const box = t.closest(".qorder");
+      pickPlace(box, "qbasho", d.qbasho);
+      box.querySelector("[data-phbox=\"qbasho\"]").innerHTML = qHintHTML(q, ctx, d.qbasho);
+    } else if (d.phyes === "qbasho") {   // 届け先の知らせ「○○にする」：その届け先のボタンを押す（12/16）
+      const b = t.closest(".qorder").querySelector(`.pick [data-qbasho="${CSS.escape(d.pid)}"]`);
+      if (b) b.click();
+    } else if (d.phno === "qbasho") {   // 「このまま」：その届け先は、もう知らせない
+      (ui.phSkip = ui.phSkip || []).push(d.pid);
+      const box = t.closest(".qorder"), cur = (box.querySelector("[data-qbasho][aria-pressed=\"true\"]") || {}).dataset;
+      box.querySelector("[data-phbox=\"qbasho\"]").innerHTML = qHintHTML(q, ctx, cur ? cur.qbasho : "");
+    }
     else if (d.qok) {
       const box = t.closest(".pick");
       box.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === t));

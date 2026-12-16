@@ -19,7 +19,7 @@ import { parseLineText, parseKibou, findPlace, matchSupplier, aliasToLearn, mask
 import { createMatcher } from "./line-match.js";
 import { zkMatch, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
-import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf } from "./basho.js";
+import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf, wirePlaceHint } from "./basho.js";
 
 const SRC_MAX = 5000;   // はりつけた元の文は、ここまでのこす
 
@@ -101,7 +101,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
           </div>
           <input id="fDate" class="inp" type="date" aria-label="納入希望日" hidden></div>
         <div class="field"><span class="lab">届け先</span>
-          ${placePickHTML(placeList, f.basho, { attr: "basho", id: "pPick" })}<p class="err" id="eBasho"></p></div>
+          ${placePickHTML(placeList, f.basho, { attr: "basho", id: "pPick" })}<p class="err" id="eBasho"></p><div data-phbox="basho"></div></div>
         <div class="two">
           <div class="field"><label for="fChu">注文者（材料をたのんだ人）</label>
             <input id="fChu" class="inp" list="staffList" maxlength="20" autocomplete="off"><datalist id="staffList"></datalist></div>
@@ -313,6 +313,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       if (pl) setPlace(pl);
       else if (r.basho) { setPlace(FREE_PLACE); setFree(p, "basho", r.basho); notes.push(`届け先「${r.basho}」は届け先の一覧にないので、「ほか（手で書く）」に入れました。たしかめてください`); }   // 11/27
       g("#fMemo").value = r.memo;
+      ph.paint();   // メモに、ほかの届け先の名前があれば知らせる（12/16）
       const got = [g("#fSup").value, r.chuban, r.items].filter(Boolean).length;
       hint.innerHTML = esc(got === 3 ? "読み取りました。下の欄をたしかめてください。" : "一部だけ読み取れました。足りない欄を入れてください。") +
         (k && k !== "最短" ? esc(`（希望日 ${kibouText(k)}）`) : "") + notes.map(n => `<br>${esc(n)}`).join("");
@@ -341,6 +342,8 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko }) {
       }
     });
     p.addEventListener("input", e => { if (onFreeInput(e)) g("#eBasho").textContent = ""; });   // 届け先を手で書く欄（11/27）：見本をかきなおす
+    // メモに「東方工場」など、ほかの届け先の名前があって、届け先がいちばん上のままなら知らせる（12/16 野村さん 案A。勝手には切りかえない）
+    const ph = wirePlaceHint(p, { attr: "basho", list: () => placeList, cur: () => f.basho, texts: () => [["メモ", g("#fMemo").value]], inputs: "#fMemo" });
     g("#fChuban").addEventListener("change", checkChuban);
     g("#fChuban").addEventListener("input", () => { if (CHUBAN_RE.test(normalizeChuban(g("#fChuban").value))) checkChuban(); });
     g("#fItems").addEventListener("input", () => {
