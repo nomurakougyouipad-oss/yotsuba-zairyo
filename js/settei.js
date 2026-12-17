@@ -14,6 +14,7 @@ import { SHOPS } from "./shashin.js";
 import { normCatalog, buildSpec, rowDef, dropHidden, chipHint, TEE_RT } from "./tanomu.js";
 import { isLineOrder, shimeOf, shimeText } from "./chumon.js";
 import { FB_CALC, FB_WARN, fbMats } from "./flange.js";
+import { ZK_PLACE } from "./zaiko.js";
 
 const TABS = [["sup", "材料屋"], ["kaisha", "注番の会社"], ["staff", "注文する人"], ["place", "届け先"], ["catalog", "品物一覧"], ["dev", "登録した端末"], ["memo", "覚えた当て方"], ["notify", "通知"], ["company", "会社・注文書"], ["backup", "バックアップ"], ["ai", "AI"]];
 const TAB_KEY = "yotsuba-zairyo-settab";
@@ -34,6 +35,7 @@ const PATH = {
   info: "zairyo/officeInfo",      // 会社の名前・住所など・決まり文句・注文する人の電話番号（事務所だけ読める。注文の文・FAX。10/14）
   supAccess: "zairyo/supAccess",  // 材料屋のアプリの専用リンクの鍵（2回目。事務所だけ読める。書くのはサーバーのプログラム）
   year: "common/chubanYear",      // 注番の年（2けた）。12/20〜25 ごろに事務所が切りかえる（日付からは決めない）
+  zkw: `zairyo/zaiko/${ZK_PLACE}/watch`,   // 工場の在庫の係の端末（このパソコンが係か。読むだけ。足すのはサーバーのプログラム zairyoZaikoKeeper。12/17）
 };
 const S = {};                 // データベースの中身（読みこむまでは undefined）
 let tab = "sup", body = null, waiting = false;
@@ -838,7 +840,36 @@ function devHTML() {
     ${Object.values(S.dev).some(d => d && d.role === "zaiko") ? group("zaiko", "在庫のアプリの端末") : ""}
     ${Object.values(S.dev).some(d => d && d.role === "sup") ? group("sup", "材料屋の端末") : ""}
     ${Object.values(S.dev).some(d => d && d.role === "ogawa") ? group("ogawa", "小川P請求の端末（材料費の合計を読むだけ）") : ""}
+    ${zkKeeperHTML()}
     ${codeHTML()}`;
+}
+
+/* 工場の在庫の係（このパソコン。12/17 野村さん）：事務所のアプリの「工場の在庫」のボタンは、在庫の係のパソコンだけに出す。
+   係でないパソコンは台帳を開けない（係にする合言葉の欄は台帳のいちばん下にある）ので、係にする入り口をここにも置く。
+   たしかめて係に足すのはサーバーのプログラム（zairyoZaikoKeeper。台帳と同じ）。係からはずすのは台帳のいちばん下 */
+let zkkBusy = false, zkkErr = "";
+function zkKeeperHTML() {
+  if (!S.zkw) return "";
+  const uid = auth.currentUser ? auth.currentUser.uid : "", on = !!(uid && S.zkw[uid]);
+  return `
+    <div class="block"><h3>工場の在庫の係（このパソコン）</h3>
+      ${on ? `<p class="ok-note">このパソコンは在庫の係です。上の「工場の在庫」のボタンが出ます。</p>
+        <p class="hint">係からはずすのは、「工場の在庫」のいちばん下（在庫の係・この端末の設定）でできます。</p>`
+      : `<p class="muted">このパソコンは在庫の係ではないので、「工場の在庫」のボタンは出ません（注文の画面の「工場に在庫あり」「在庫から出す」は使えます）。在庫の係にするには、在庫の合言葉を入れてください（野村さんが知っています）。</p>
+        <div class="field"><span class="lab">在庫の合言葉</span><input id="zkkCode" class="inp" type="password" autocomplete="off"></div>
+        ${zkkErr ? `<p class="err" role="alert">${esc(zkkErr)}</p>` : ""}
+        <div class="row"><button type="button" class="btn" data-zkjoin${zkkBusy ? " disabled" : ""}>${zkkBusy ? "たしかめています…" : "このパソコンを在庫の係にする"}</button></div>`}
+    </div>`;
+}
+async function zkJoin() {
+  const code = (($("#zkkCode", body) || {}).value || "").trim();
+  if (!code) { zkkErr = "在庫の合言葉を入れてください"; draw(true); return; }
+  zkkBusy = true; zkkErr = ""; draw(true);
+  try {
+    await call("zairyoZaikoKeeper")({ action: "join", place: ZK_PLACE, code });
+    toast("このパソコンを在庫の係にしました。「工場の在庫」のボタンが出ます");
+  } catch (err) { zkkErr = errorText(err); }
+  finally { zkkBusy = false; draw(true); }
 }
 
 /** 最後に開いた日：今日 9:05／きのう 18:30／3日前（10/9） */
@@ -1062,6 +1093,7 @@ async function onClick(e) {
   if ("ogawa" in d) return ogawaRebuild();
   if ("kjcopy" in d) return koujiRebuild();   // data-kouji は事務所の画面の工事のカードで使っているので、べつの名前
   if ("zkcopy" in d) return zaikoCopyRebuild();   // 工場の在庫の写し（12/10）
+  if ("zkjoin" in d) return zkJoin();   // このパソコンを在庫の係にする（12/17）
   if ("aiping" in d) return pingAi();
   if ("pushon" in d) return pushDo("on");
   if ("faxtest" in d) return faxTest();

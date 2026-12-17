@@ -239,7 +239,7 @@ export function startOfficeApp(main, me) {
           <button type="button" role="tab" data-view="mitsu">見積</button>
         </div>
         <input id="q" class="inp search" type="search" placeholder="注番・件名・品名・人でさがす" aria-label="さがす" autocomplete="off">
-        <button type="button" class="btn" id="zkBtn">工場の在庫</button>
+        <button type="button" class="btn" id="zkBtn" hidden>工場の在庫</button>
         <button type="button" class="btn" id="azBtn" hidden>預かり</button>
         <button type="button" class="btn" id="setBtn">⚙ 設定</button>
       </div>
@@ -2222,6 +2222,12 @@ export function startOfficeApp(main, me) {
 
   /* ---------- 預かりの台帳（11/2。js/azukari.js）：「預かりを使う」の材料屋がいるときだけ「預かり」のボタン ---------- */
   const azSups = () => Object.entries(st.sups || {}).filter(([, s]) => s && s.azukari && !s.hidden).sort(byOrder);
+  /** 「工場の在庫」のボタン：在庫の係のパソコンだけに出す（12/17 野村さん。事務員さんのパソコンには出さない。
+   *  注文の画面の「工場に在庫あり」「在庫から出す」は今までどおり。係でないパソコンを係にするのは ⚙ 設定 →「登録した端末」） */
+  function drawZkBtn() {
+    const b = $("#zkBtn", main);
+    if (b) b.hidden = !zkMine();
+  }
   function drawAzBtn() {
     const b = $("#azBtn", main);
     if (b) b.hidden = !azSups().length;
@@ -2297,7 +2303,7 @@ export function startOfficeApp(main, me) {
       navGo(() => { st.sheet = { kind: "form" }; openLineOrder({ sups: st.sups, places: st.places, catalog: st.catalog, me, info: st.info, zaiko: { getZ: zkZ, place: ZK_PLACE, pname: ZK_PNAME[ZK_PLACE] }, onPlaced: id => { st.view = "orders"; st.filter = "all"; st.src = ""; draw(); navGo(() => openOrder(id)); } }); });
     }
     else if (t.id === "azBtn") navGo(() => openAz());   // 預かりの台帳（11/2）
-    else if (t.id === "zkBtn" || "zkbox" in d) navGo(() => openZk());   // 工場の在庫の台帳（12/4）
+    else if (t.id === "zkBtn" || "zkbox" in d) { if (zkMine()) navGo(() => openZk()); }   // 工場の在庫の台帳（12/4）。在庫の係のパソコンだけ（12/17）
     else if (t.id === "setBtn") navGo(() => showSettings(true));
     else if (t.id === "setBack") { if (!navBack()) showSettings(false); }   // 「‹ 依頼・注文の画面にもどる」＝ 1つ前にもどる（11/28）
     else if (t.id === "clearQ") navGo(() => { st.q = ""; st.filter = "all"; st.src = ""; $("#q", main).value = ""; draw(); });
@@ -2387,8 +2393,8 @@ export function startOfficeApp(main, me) {
   // 在庫の通知から開いたとき（12/4）・「この端末では、アプリを開いたらすぐ工場の在庫を出す」の端末（12/5 野村さんのスマホ）：在庫を読んだら台帳を開く
   let zkHash = location.hash === "#zaiko" || zkAutoOpen();
   onValue(ref(db, "zairyo/zaiko"), s => {
-    st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun();
-    if (zkHash) { zkHash = false; history.replaceState(null, "", location.pathname + location.search); setTimeout(() => navGo(() => openZk()), 300); }
+    st.zaiko = s.val() || {}; draw(true); refreshPanel(); zkRun(); drawZkBtn();
+    if (zkHash) { zkHash = false; history.replaceState(null, "", location.pathname + location.search); if (zkMine()) setTimeout(() => navGo(() => openZk()), 300); }   // 在庫の係のパソコンだけ（12/17）
   }, () => { st.zaiko = {}; });
   setInterval(() => { if (!document.hidden) draw(true); }, 30 * 60 * 1000);   // 返事なし（日がかわると出る。2-6）を、ときどきかきなおす
   // 見積（10/15）：事務所だけが読める
