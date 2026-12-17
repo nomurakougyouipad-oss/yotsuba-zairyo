@@ -561,7 +561,7 @@ function listHTML(opts, place, st) {
   if (!items.length) return `<p class="empty">「${esc(ui.q)}」にあう品物はありません。</p>`;
   const li = ([iid, x], o) => itemHTML(opts, place, st, iid, x, keeper, o);
   const model = appModelOf(opts, st);
-  if (model) return isWide() ? cardListHTML(st, model, li, fl) : appListHTML(st, model, li, fl);   // 在庫のアプリ：種類のタブ・まとめた行（12/5）。パソコンの広い画面はカード（12/17）
+  if (model) return isWide() ? cardListHTML(st, model, li, fl, opts.catalog) : appListHTML(st, model, li, fl);   // 在庫のアプリ：種類のタブ・まとめた行（12/5）。パソコンの広い画面はカード（12/17）
   if (ui.view === "loc") return byLocHTML(items, li);
   return `<ul class="azl zkl">${items.slice().sort(([ia, a], [ib, b]) => (lowOf(z, ib, b) ? 1 : 0) - (lowOf(z, ia, a) ? 1 : 0)).map(i => li(i)).join("")}</ul>`;
 }
@@ -773,17 +773,14 @@ function appListHTML(st, model, li, fl) {
    在庫のアプリ・事務所の「工場の在庫」とも、はばが 1000px より広いときだけ（スマホ・せまい画面は今までの一覧のまま。isWide）
    - いちばん上に小さいまとめのカード（品物・残りが少ない品物・注文中・〔事務所〕在庫の金額・出し入れの記録）。記録のカードを押すと、記録が右に出る（もう一度押すとしまう）
    - 種類のタブ・さがすは今までどおり。「＋ 品物を足す」は、さがすの横
-   - まとめた行を1まいのカードにして、横に3〜4列。見出し（六角ボルト・Uボルトなど）はカードの上に小さく書いて、続けてならべる
+   - まとめた行を1まいのカードにして、横に3〜4列。カードには合計の数を出さない（長さのちがう品物をたした数なので。12/17 野村さん）。
+     「9種類（長さ 20〜60）」を大きめに出す。1つだけの品物のカードは、その品物の数
+   - ボルト・ナットのタブは、スマホと同じ見出し（配管用ボルト・ナット（フランジ用）・六角ボルト・Uボルト・ナット・ワッシャー）で区切って、その下にカード。
+     配管用はいちばん上にして、カードの上の線を青に、何A用か（「10K 32A〜100A用」。中の品物ぜんぶの分）を大きめに出す。中の小さいカードの何A用も大きめ（12/17 野村さん）
    - カードを押すと、その段のすぐ下に、中の品物（長さごとなど）の小さいカードが横いっぱいに開く（ほかのカードの順は変わらない）。
      小さいカードを押すと、そのすぐ下に今までと同じ「出す・足す・数を直す」
    - 札：「事務員さんに見せる」品物にだけ札を出す（見せない品物のほうが多いので。スマホの一覧も同じ。開いた品物の画面の文とボタンは今までどおり）。
      小さいカードには余りの札を出さない（開くと出る） */
-/** 合計の数（単位ごと。数は大きく、単位は小さく。例「319組」「12個・4枚」） */
-function sumNumHTML(items) {
-  const u = new Map();
-  for (const [, x] of items) u.set(x.unit, (u.get(x.unit) || 0) + (Number(x.qty) || 0));
-  return [...u].map(([k, n]) => `${esc(fmtQty(Math.round(n * 1000) / 1000))}<small>${esc(k)}</small>`).join('<span class="zk-dotsep">・</span>');
-}
 /** まとめた行の中で、ちがう所（「長さ 20〜60」「パイプ 10A〜80A」「サイズ M12〜M24」。ないときは ""） */
 function rangeText(items) {
   for (const k of ["長さ", "パイプ", "サイズ", "呼び径", "厚さ"]) {
@@ -815,8 +812,8 @@ function sumCardsHTML(opts, place, z, items, lows, model, value, ui) {
     <button type="button" class="zk-sc log" data-zk="logw" aria-pressed="${lw}"><span class="lab">出し入れの記録 <span class="zk-sch">${lw ? "（押すと、しまいます）" : "（押すと右に出ます）"}</span></span><span class="val num"><small class="pre">今日</small>${today}<small>回</small></span><span class="sub">${lastTxt}</span></button>
   </div>`;
 }
-/** 一覧（パソコンの広い画面）。li＝品物の行（itemHTML） */
-function cardListHTML(st, model, li, fl) {
+/** 一覧（パソコンの広い画面）。li＝品物の行（itemHTML）・fl＝さがすの配管用（在庫のアプリだけ）・catalog＝品物一覧（配管用の見出しと何A用） */
+function cardListHTML(st, model, li, fl, catalog) {
   const ui = st.ui, q = specKey(ui.q || "");
   const tile = (i, label = "") => { const k = ui.iid; ui.iid = ""; try { return li(i, { card: true, label }); } finally { ui.iid = k; } };   // 小さいカード（閉じた形）
   const detail = i => li(i, { card: true }).replace('<li class="open', '<li class="open zk-span zk-kdetail');   // 開いた品物（出す・足す・数を直す）。段の下に横いっぱい
@@ -837,25 +834,33 @@ function cardListHTML(st, model, li, fl) {
     return [...g.keys()].sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || locSort(a, b))
       .map(k => `<h3 class="zk-loc">${k ? `棚：${esc(k)}` : "棚が決まっていない品物"}<span class="n">${g.get(k).length}</span></h3><ul class="zk-kids zk-hits">${g.get(k).map(i => kid(i, "")).join("")}</ul>`).join("");
   }
-  const sect = ZK_SECT.includes(tab.id) && new Set(tab.groups.map(g => g.sect)).size > 1;
-  const eb = g => sect && g.sectName ? `<span class="zk-eb">${esc(g.sectName)}</span>` : "";   // 見出しは、カードの上に小さく
+  const pf = flangeOf(catalog), pKey = pf ? pf.key : "", isP = g => !!pKey && g.sect === pKey;   // 配管用ボルト・ナットの見出し（12/17）
+  const kinds = g => { const rng = rangeText(g.items); return `${g.items.length}種類${rng ? `（${esc(rng)}）` : ""}`; };   // 「9種類（長さ 20〜60）」
   const cardHTML = g => {
-    if (g.items.length === 1) {   // 1つだけの品物は、そのままカードに
+    const pc = isP(g) ? " zk-pcard" : "";
+    if (g.items.length === 1) {   // 1つだけの品物は、そのままカードに（その品物の数）
       const i = g.items[0], on = ui.iid === i[0];
-      const c = tile(i).replace('<li class="', `<li class="zk-card zk-one${on ? " zk-on" : ""} `).replace('<span class="az-name">', `${eb(g)}<span class="az-name">`);
+      const c = tile(i).replace('<li class="', `<li class="zk-card zk-one${pc}${on ? " zk-on" : ""} `);
       return on ? c + detail(i) : c;
     }
-    const open = ui.grp === g.gid && (!ui.iid || g.items.some(([id]) => id === ui.iid)), rng = rangeText(g.items);
+    const open = ui.grp === g.gid && (!ui.iid || g.items.some(([id]) => id === ui.iid));
+    const use = pc ? pipeUse(pf, g.items.flatMap(([, x]) => pipeRows(pf, x))) : null;   // 何A用か（中の品物ぜんぶの分）
     const tags = [g.low ? `<span class="zk-t low">少ない${g.low > 1 ? ` ${g.low}つ` : ""}</span>` : "", jimuTag(g.items)].join("");
-    const card = `<li class="zk-card zk-gcard${open ? " zk-on" : ""}${g.low ? " zk-low" : ""}"><button type="button" class="zk-row zk-cbtn" data-zk="grp" data-g="${esc(g.gid)}" aria-expanded="${open}">
-        ${eb(g)}<span class="az-name">${esc(g.title)}</span>
-        <span class="az-num">${sumNumHTML(g.items)}</span>
-        <span class="zk-csub">${g.items.length}種類${rng ? `（${esc(rng)}）` : ""}</span>
+    const card = `<li class="zk-card zk-gcard${pc}${open ? " zk-on" : ""}${g.low ? " zk-low" : ""}"><button type="button" class="zk-row zk-cbtn" data-zk="grp" data-g="${esc(g.gid)}" aria-expanded="${open}">
+        <span class="az-name">${esc(g.title)}</span>
+        ${pc ? `<span class="zk-cuse">${use ? esc(use.short) : "配管用（手で入れた）"}</span>` : ""}
+        <span class="zk-ckind">${kinds(g)}</span>
         ${tags ? `<span class="zk-tags">${tags}</span>` : ""}<span class="zk-chev" aria-hidden="true">${open ? "▲ とじる" : "▼ 中を見る"}</span></button></li>`;
     if (!open) return card;
-    return card + `<li class="zk-panel zk-span"><div class="zk-ptitle"><b>${esc(g.title)}</b><span class="muted">${g.items.length}種類・合計 ${esc(sumText(g.items))}</span><button type="button" class="linkbtn" data-zk="grp" data-g="${esc(g.gid)}">とじる</button></div>
+    return card + `<li class="zk-panel zk-span${pc ? " zk-ppanel" : ""}"><div class="zk-ptitle"><b>${esc(g.title)}</b><span class="muted">${kinds(g)}</span><button type="button" class="linkbtn" data-zk="grp" data-g="${esc(g.gid)}">とじる</button></div>
       <ul class="zk-kids">${g.items.map(i => kid(i, g.title)).join("")}</ul></li>`;
   };
+  if (ZK_SECT.includes(tab.id)) {   // 見出しで区切る（スマホと同じ分け方）。配管用ボルト・ナットはいちばん上（12/17）
+    const ss = [];
+    for (const g of tab.groups) { const s0 = ss[ss.length - 1]; if (s0 && s0.id === g.sect) s0.groups.push(g); else ss.push({ id: g.sect, name: g.sectName, groups: [g] }); }
+    ss.sort((a, b) => (a.id === pKey ? 0 : 1) - (b.id === pKey ? 0 : 1));
+    return ss.map(s0 => `<h3 class="zk-loc zk-sect zk-csect${pKey && s0.id === pKey ? " zk-psect" : ""}">${esc(s0.name || "")}<span class="n">${s0.groups.reduce((t, g) => t + g.items.length, 0)}</span></h3><ul class="zk-cards">${s0.groups.map(cardHTML).join("")}</ul>`).join("");
+  }
   return `<ul class="zk-cards">${tab.groups.map(cardHTML).join("")}</ul>`;
 }
 

@@ -1163,9 +1163,7 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-logw{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface)}
 .zk-bar .zk-addw{min-height:48px;padding-inline:20px;font-size:16px;white-space:nowrap}
 .zk-wfoot{margin-top:18px;max-width:860px}
-.zk-dotsep{font-size:16px;color:var(--muted);margin:0 4px;font-family:var(--f-ja)}
-.zk-csub{font-size:13px;color:var(--muted);font-weight:700}
-.zk-eb{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+.zk-ckind{font-size:19px;font-weight:800;line-height:1.35}   /* 「9種類（長さ 20〜60）」（合計の数のかわり。12/17） */
 .zk-span{grid-column:1/-1}
 .zk-ptitle{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
 .zk-ptitle b{font-size:18px}
@@ -1177,10 +1175,20 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-cards>li{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--grey);border-radius:10px;overflow:hidden;min-width:0}
 .zk-cards>li.zk-low{border-color:var(--amber)}
 .zk-cards>li.zk-on{border-color:var(--fg);border-top-color:var(--amber);background:var(--surface2)}
-.zk-cards>li>.zk-row{grid-template-columns:1fr;gap:3px;height:100%;min-height:132px;padding:12px 16px;align-content:start}
+.zk-cards>li>.zk-row{grid-template-columns:1fr;gap:3px;height:100%;min-height:100px;padding:12px 16px;align-content:start}
 .zk-cards>li>.zk-row .az-name{font-size:17px;font-weight:800;line-height:1.35}
 .zk-cards>li>.zk-row .az-num{font-size:32px;line-height:1.1}
 .zk-cards .zk-chev{justify-self:start;padding:2px 0 0;font-size:12px;font-weight:700}
+.zk-csect{margin:22px 0 10px}   /* 見出し（六角ボルト・Uボルトなど）。その下にカード */
+.zk-wcols>.stack>.zk-csect:first-child,.zk-csect:first-child{margin-top:4px}
+/* 配管用ボルト・ナット（フランジ用）：いちばん上・上の線を青・何A用かを大きめに（12/17） */
+.zk-psect{color:var(--blue);border-bottom-color:var(--blue)}
+.zk-cards>li.zk-pcard:not(.zk-low):not(.zk-on){border-top-color:var(--blue)}
+.zk-cards>li.zk-pcard.zk-on{border-top-color:var(--blue)}
+.zk-cuse{font-size:20px;font-weight:800;line-height:1.3;color:var(--blue)}
+.zk-cards>li.zk-panel.zk-ppanel{border-color:var(--blue)}
+.zk-ppanel .zk-kids{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}   /* 何A用が1行に入るように */
+.zk-wide .zk-kids>li:not(.zk-kdetail) .zk-t.pipe,.zk-cards>li.zk-one .zk-t.pipe{font-size:15px;font-weight:800;color:var(--blue);border-color:var(--blue);padding:2px 8px}
 .zk-cards>li.zk-panel{border:2px solid var(--fg);border-radius:12px;background:var(--bg);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 /* 中の品物の小さいカード（さがす・棚ごとも） */
 .zk-kids{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-flow:row dense;gap:8px}
