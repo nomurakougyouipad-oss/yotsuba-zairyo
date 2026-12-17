@@ -736,14 +736,9 @@ function appModelOf(opts, st) {
   if (!model.some(t => t.id === ui.tab)) ui.tab = model.length ? model[0].id : "";
   return model;
 }
-/** 合計（単位ごと。例「330組」「12個・4枚」） */
-function sumText(items) {
-  const u = new Map();
-  for (const [, x] of items) u.set(x.unit, (u.get(x.unit) || 0) + (Number(x.qty) || 0));
-  return [...u].map(([k, n]) => `${fmtQty(Math.round(n * 1000) / 1000)}${k}`).join("・");
-}
 const tabsHTML = (model, ui) => model && model.length ? `<div class="cats zk-tabs${ui.q ? " zk-off" : ""}" role="tablist" aria-label="品物の種類">${model.map(t => `<button type="button" role="tab" data-zk="tab" data-tab="${esc(t.id)}" aria-selected="${!ui.q && t.id === ui.tab}">${esc(t.name).replace(/・/g, "・<wbr>")}${t.low ? '<span class="zk-dot" role="img" aria-label="（少ない品物あり）"></span>' : ""}</button>`).join("")}</div>` : "";
-function appListHTML(st, model, li, fl) {
+/** スマホの一覧（種類のタブ・まとめた行）。o.zv＝現場の見るだけの画面（職人さん。「事務員さんに見せる」の札は出さない。写しに入っていないので。12/17） */
+function appListHTML(st, model, li, fl, o = {}) {
   const ui = st.ui, q = specKey(ui.q || "");
   if (q) {   // さがす：全部の種類から（品名は全部出す）
     const hits = model.map(t => ({ ...t, hit: t.groups.flatMap(g => g.items).filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q) || pipeHit(fl, x, q)) })).filter(t => t.hit.length);
@@ -756,9 +751,10 @@ function appListHTML(st, model, li, fl) {
   const grp = g => {
     if (g.items.length === 1) return li(g.items[0]);
     const open = ui.grp === g.gid, locs = [...new Set(g.items.map(([, x]) => locOf(x)))], loc = locs.length === 1 ? locs[0] : "";   // 棚がみな同じなら、まとめた行に1つだけ
+    const rng = rangeText(g.items);   // 合計の数は出さない（長さのちがう品物をたした数なので）。「9種類（長さ 20〜60）」（12/17 野村さん）
     return `<li class="zk-grp${open ? " open" : ""}${g.low ? " zk-low" : ""}"><button type="button" class="zk-row zk-grow" data-zk="grp" data-g="${esc(g.gid)}" aria-expanded="${open}">
         <span class="az-name">${esc(g.title)}</span><span class="zk-chev" aria-hidden="true">${open ? "▲" : "▼"}</span>
-        <span class="zk-tags"><span class="zk-gsum">${g.items.length}種類・合計 ${esc(sumText(g.items))}</span>${loc ? `<span class="zk-t">棚：${esc(loc)}</span>` : ""}${g.low ? `<span class="zk-t low">少ない${g.low > 1 ? ` ${g.low}つ` : ""}</span>` : ""}${jimuTag(g.items)}</span></button>
+        <span class="zk-tags"><span class="zk-gsum">${g.items.length}種類${rng ? `（${esc(rng)}）` : ""}</span>${loc ? `<span class="zk-t">棚：${esc(loc)}</span>` : ""}${g.low ? `<span class="zk-t low">少ない${g.low > 1 ? ` ${g.low}つ` : ""}</span>` : ""}${o.zv ? "" : jimuTag(g.items)}</span></button>
       ${open ? `<ul class="azl zkl zk-sub">${g.items.map(i => li(i, { label: shortName(i[1].spec, g.title), noLoc: !!loc })).join("")}</ul>` : ""}</li>`;
   };
   if (ZK_SECT.includes(tab.id)) {   // 品物の種類ごとの見出し（品物一覧の順。12/8）
@@ -867,7 +863,7 @@ function cardListHTML(st, model, li, fl, catalog) {
 /* ---------- 現場のスマホ：工場の在庫を見るだけ（12/10 野村さん【2】②） ----------
    サーバーの写し /zairyo/export/zaiko/{工場}（functions/zaikomiru.js。品物・数・単位・棚・タブわけ・配管用だけ。数が 0 の品物は入っていない）を、
    在庫のアプリと同じ種類のタブ・まとめた行・さがす・品物順／棚ごとで出す。品物は開かない（出す・足す・数を直すのボタンはない）。
-   少ない・注文中・余り・事務員さんに見せないの札は出さない（写しに入っていない）。ui＝{ tab, grp, q, view }（genba-app.js が持つ） */
+   少ない・注文中・余り・事務員さんに見せるの札は出さない（写しに入っていない）。ui＝{ tab, grp, q, view }（genba-app.js が持つ） */
 const zvItems = ex => zkItems({ items: (ex && ex.items) || {} }).filter(([, x]) => Number(x.qty) > 0);
 function zvModel(ex, catalog, ui) {
   if (!catalog || !catalog.cats || !catalog.cats.length) return null;
@@ -887,7 +883,7 @@ export function zvListHTML(ex, catalog, ui) {
   if (!all.some(([, x]) => locOf(x))) ui.view = "name";   // 棚のある品物がない（12/17）
   if (!all.length) return `<p class="empty">いま見られる品物はありません。</p>`;
   const fl = flangeOf(catalog), li = zvLi(fl, ui), model = zvModel(ex, catalog, ui);
-  if (model) return appListHTML({ ui }, model, li, fl);
+  if (model) return appListHTML({ ui }, model, li, fl, { zv: true });
   const q = specKey(ui.q || "");   // 品物一覧をまだ読んでいないとき：タブなしの一覧
   const items = q ? all.filter(([, x]) => specKey(`${x.spec} ${locOf(x)}`).includes(q) || pipeHit(fl, x, q)) : all;
   if (!items.length) return `<p class="empty">「${esc(ui.q)}」にあう品物はありません。</p>`;
