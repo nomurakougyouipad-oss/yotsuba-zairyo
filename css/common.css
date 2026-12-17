@@ -1089,7 +1089,6 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-t.am{color:var(--blue);border-color:currentColor}
 .zk-t.low{color:var(--amber);border-color:var(--amber)}
 .zk-t.pipe{color:var(--fg);border-color:var(--grey)}   /* 配管用ボルト・ナットの何A用（在庫のアプリ。12/8） */
-.zk-t.nojimu{border-style:dashed}   /* 事務員さんに見せない（注文の画面に「工場に在庫あり」を出さない。12/10） */
 .zk-sect{margin-top:18px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .zk-fb .pick button small{display:block;margin:1px 0 0;font-size:11px}
 .zk-fbspec{font-size:16px;color:var(--fg)}
@@ -1140,6 +1139,64 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-set{display:flex;flex-direction:column;gap:12px}
 .zk-set .block{background:var(--surface)}
 .zk-set .zk-me>p{margin:0}
+
+/* ---------- 工場の在庫：パソコンの広い画面だけカード式（12/17 野村さん 案A。js/zaiko.js cardListHTML・sumCardsHTML。はば 1000px より広いとき、#zkWrap に .zk-wide） ---------- */
+.wrap:has(.zk-wide){max-width:1480px}
+.sheet.side .panel:has(.zk-wide){width:min(1480px,96vw)}   /* 事務所：右から出る画面を広く */
+.zk-wide .zk-set{max-width:860px}
+.zk-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:0 0 6px}
+.zk-sc{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--amber);border-radius:10px;padding:10px 16px 12px;display:grid;gap:2px;align-content:start;text-align:left;color:inherit;font:inherit;min-width:0}
+.zk-sc .lab{font-size:13px;color:var(--muted);font-weight:700}
+.zk-sc .val{font-size:34px;line-height:1.15;font-weight:600}
+.zk-sc .val small{font-size:14px;margin-left:4px;font-family:var(--f-ja);font-weight:700;color:var(--muted)}
+.zk-sc .val small.pre{margin:0 6px 0 0}
+.zk-sc .sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zk-sc.ok{border-top-color:var(--grey)}
+.zk-sc.warn{border-color:var(--amber)} .zk-sc.warn .val{color:var(--amber)}
+.zk-sc.log{border-top-color:var(--blue);cursor:pointer}
+.zk-sc.log:hover{border-color:var(--blue)}
+.zk-sc.log[aria-pressed="true"]{background:var(--surface2);border-color:var(--blue)}
+.zk-sch{font-weight:500}
+.zk-wcols{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.zk-wcols.with-log{grid-template-columns:minmax(0,1fr) 380px}
+.zk-wcols.zk-form>.stack{max-width:860px}
+.zk-logw{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface)}
+.zk-bar .zk-addw{min-height:48px;padding-inline:20px;font-size:16px;white-space:nowrap}
+.zk-wfoot{margin-top:18px;max-width:860px}
+.zk-dotsep{font-size:16px;color:var(--muted);margin:0 4px;font-family:var(--f-ja)}
+.zk-csub{font-size:13px;color:var(--muted);font-weight:700}
+.zk-eb{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+.zk-span{grid-column:1/-1}
+.zk-ptitle{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
+.zk-ptitle b{font-size:18px}
+.zk-ptitle .linkbtn{margin-left:auto}
+.zk-t.jimu{color:var(--fg);border-color:var(--grey)}   /* 事務員さんに見せる（注文の画面に「工場に在庫あり」を出す品物。見せる品物のほうが少ないので、こちらに札。12/17） */
+/* まとめたカード：3〜4列。押すと、その段のすぐ下に中身が横いっぱいに開く（dense：ほかのカードは同じ段にのこる） */
+.zk-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-flow:row dense;gap:12px}
+@media (min-width:1280px){.zk-cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.zk-cards>li{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--grey);border-radius:10px;overflow:hidden;min-width:0}
+.zk-cards>li.zk-low{border-color:var(--amber)}
+.zk-cards>li.zk-on{border-color:var(--fg);border-top-color:var(--amber);background:var(--surface2)}
+.zk-cards>li>.zk-row{grid-template-columns:1fr;gap:3px;height:100%;min-height:132px;padding:12px 16px;align-content:start}
+.zk-cards>li>.zk-row .az-name{font-size:17px;font-weight:800;line-height:1.35}
+.zk-cards>li>.zk-row .az-num{font-size:32px;line-height:1.1}
+.zk-cards .zk-chev{justify-self:start;padding:2px 0 0;font-size:12px;font-weight:700}
+.zk-cards>li.zk-panel{border:2px solid var(--fg);border-radius:12px;background:var(--bg);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+/* 中の品物の小さいカード（さがす・棚ごとも） */
+.zk-kids{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-flow:row dense;gap:8px}
+.zk-kids.zk-hits{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.zk-kids>li{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0}
+.zk-kids>li.zk-low{border-color:var(--amber)}
+.zk-kids>li.zk-on{border-color:var(--fg);background:var(--surface2)}
+.zk-kids>li>.zk-row{grid-template-columns:1fr;min-height:82px;gap:2px;padding:8px 12px;align-content:start}
+.zk-kids>li>.zk-row .az-name{font-size:15px}
+.zk-kids>li>.zk-row .az-num{font-size:26px;line-height:1.1}
+/* 開いた品物（出す・足す・数を直す）：段の下に横いっぱい */
+.zk-kids>li.zk-kdetail,.zk-cards>li.zk-kdetail{border:2px solid var(--fg);border-top-width:2px;border-radius:10px;background:var(--surface)}
+.zk-kids>li.zk-kdetail>.zk-row,.zk-cards>li.zk-kdetail>.zk-row{grid-template-columns:minmax(0,1fr) auto;min-height:52px;height:auto;padding:8px 14px;background:var(--surface2)}
+.zk-kids>li.zk-kdetail>.zk-row .az-name,.zk-cards>li.zk-kdetail>.zk-row .az-name{font-size:16px}
+.zk-kids>li.zk-kdetail>.zk-row .az-num,.zk-cards>li.zk-kdetail>.zk-row .az-num{font-size:26px}
+.zk-kdetail .zk-body{max-width:860px}
 
 /* ---------- 現場のスマホ「工事で見る」（12/9 野村さん 案A。js/genba-app.js・見本 docs/mihon/kouji-miru-mihon.html） ---------- */
 .ph-tabs.three{grid-template-columns:1fr 1fr 1fr}
