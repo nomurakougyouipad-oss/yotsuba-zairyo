@@ -477,7 +477,7 @@ function orderFormHTML(q, ctx) {
         <div class="pick"><button type="button" data-qok="最短" aria-pressed="${!k}">最短</button><button type="button" data-qok="__date" aria-pressed="${!!k}">日付をえらぶ</button></div>
         <input class="inp" type="date" data-qodate aria-label="納入希望日" value="${esc(k)}"${k ? "" : " hidden"}></div>
       <div class="field"><label>注文者（たのんだ人）</label><input class="inp" data-qochu maxlength="20" value="${esc(ctx.me.name || "")}"></div>
-      <p class="err" data-qoerr></p>
+      <p class="err" data-qoerr>${esc((ctx.ui || {}).orderErr || "")}</p>
       <div class="row"><button type="button" class="btn primary big" data-qgoyes>注文する</button><button type="button" class="btn" data-qgono>やめる</button></div>
     </div>`;
 }
@@ -556,13 +556,17 @@ export async function orderFromQuote(q, sid, sups, opt, me) {
     lines[lid] = { spec: l.spec, qty: l.qty, unit: l.unit, ...(l.vals ? { vals: l.vals } : {}), ...(r.price != null ? { qprice: r.price } : {}) };
   }
   const place = opt.place || { basho: "", bashoText: "" };   // { basho, bashoText }（手で書いた所も。11/27）
+  // 図面など（置き場は見積のまま。見積書は入れない）。ファイルの時間（at）は、注文を作った時間にする（12/18 MT26000：
+  // 見積にファイルを上げた時間のまま写すと、注文のルール「at は今の時間」に通らず、ファイルのついた見積は注文できなかった）
+  const files = {};
+  for (const [fid, x] of Object.entries(q.files || {})) if (x && x.path) files[fid] = { ...x, at: serverTimestamp() };
   const order = {
     supplier: sid, supplierName: sup.name || x.name, to: sup.to || x.to || "御中",
     chuban: q.chuban, kenmei: q.kenmei, tantou: q.kojiTantou || "", chumonsha: opt.chumonsha,
     kibou: opt.kibou, basho: place.basho || "", bashoText: place.bashoText || "",
     contacted: false, memo: a.nouki ? `見積の納期：${a.nouki}`.slice(0, 500) : "",
     status: "wait", kind: "mitsumori", unsent: true, quoteId: q.id, quoteTotal: a.total ?? 0, lines,
-    ...(q.files ? { files: q.files } : {}),   // 図面など（置き場は見積のまま。見積書は入れない）
+    ...(Object.keys(files).length ? { files } : {}),
     orderedAt: serverTimestamp(), orderedBy: me.name, orderedByUid: auth.currentUser.uid,
   };
   await update(ref(db), {
@@ -633,8 +637,8 @@ export function wireQuote(w, ctx) {
     } else if ("afdl" in d) {
       const sid = t.closest("[data-qs]").dataset.qs, f = q.sups[sid] && q.sups[sid].answer && q.sups[sid].answer.file;
       if (f) downloadFiles([f]).then(() => toast("「ダウンロード」に入れました"), ctx.onErr);
-    } else if (d.qgo) { ui.ordering = d.qgo; ui.editAns = ""; ui.phSkip = []; ctx.redraw(); }
-    else if ("qgono" in d) { ui.ordering = ""; ctx.redraw(); }
+    } else if (d.qgo) { ui.ordering = d.qgo; ui.editAns = ""; ui.phSkip = []; ui.orderErr = ""; ctx.redraw(); }
+    else if ("qgono" in d) { ui.ordering = ""; ui.orderErr = ""; ctx.redraw(); }
     else if (d.qbasho) {   // 届け先（「ほか（手で書く）」は書く欄を出す。11/27）
       const box = t.closest(".qorder");
       pickPlace(box, "qbasho", d.qbasho);
@@ -660,7 +664,7 @@ export function wireQuote(w, ctx) {
       if (dateOn && !dv) { er.textContent = "納入希望日の日付をえらんでください"; return; }
       const place = bid ? placeOf(ctx.places, bid.qbasho, box, "qbasho") : null;
       if (bid && !place) { er.textContent = "届け先を書いてください"; return; }
-      t.disabled = true; t.textContent = "注文を作っています…";
+      t.disabled = true; t.textContent = "注文を作っています…"; er.textContent = ""; ui.orderErr = "";
       orderFromQuote(q, sid, ctx.sups, {
         place, kibou: dateOn ? dv : "最短",
         chumonsha: box.querySelector("[data-qochu]").value.trim().slice(0, 20),
@@ -668,7 +672,15 @@ export function wireQuote(w, ctx) {
         ui.ordering = "";
         toast("注文を作りました。「メールで送る」などで送って、送信したら「送った」を押してください");
         ctx.openOrder(oid);
-      }, ex => { t.disabled = false; t.textContent = "注文する"; er.textContent = errorText(ex); });
+      }, ex => {
+        // はね返されると、画面が一度「注文した」になってから、もとにかきなおされる（その間に前の欄は消える）。
+        // エラーの文は ui にとっておいて、かきなおした画面にも出す（12/18。今までは何も出ずにもどっていた）
+        ui.orderErr = `注文を作れませんでした。${errorText(ex)}。何度やってもできないときは、この文を野村さんに見せてください`;
+        t.disabled = false; t.textContent = "注文する"; er.textContent = ui.orderErr;
+        const now = document.querySelector("#quoteWrap [data-qoerr]");   // かきなおしたあとの欄（w は前の画面のことがある）
+        if (now && now !== er) now.textContent = ui.orderErr;
+        if (now) now.scrollIntoView({ block: "nearest" });
+      });
     } else if ("qedit" in d) ctx.openForm(q);
     else if ("qclose" in d) { ui.askClose = true; ctx.redraw(); }
     else if ("qcloseno" in d) { ui.askClose = false; ctx.redraw(); }
