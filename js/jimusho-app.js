@@ -560,7 +560,7 @@ export function startOfficeApp(main, me) {
   }
   function drawQuotes(list) {
     if (!st.quotes) { list.innerHTML = '<p class="muted">読んでいます…</p>'; return; }
-    const rank = { unsent: 0, answered: 1, wait: 2 };
+    const rank = { unsent: 0, answered: 1, declined: 1, wait: 2 };   // declined＝全部の材料屋が辞退（12/18。やめるか、材料屋を足す）
     const firstSent = q => Math.min(...Object.values(q.sups || {}).map(x => x.sentAt || Infinity));
     const open = st.quotes.filter(q => isOpenQuote(q) && matchQuote(q))
       .sort((a, b) => (rank[quoteState(a).key] - rank[quoteState(b).key]) || (firstSent(a) - firstSent(b)) || ((b.createdAt || 0) - (a.createdAt || 0)));

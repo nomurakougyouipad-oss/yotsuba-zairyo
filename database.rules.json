@@ -577,6 +577,8 @@
               "unsent": { ".validate": "newData.val() == true" },
               "sentAt": { ".validate": "newData.isNumber()" },
               "sentBy": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "declinedAt": { ".validate": "newData.isNumber() && (newData.val() == now || newData.val() == data.val())" },
+              "declinedBy": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
               "answer": {
                 ".validate": "newData.hasChildren(['total', 'at', 'by'])",
                 "rows": {

@@ -39,8 +39,8 @@ const comma = n => (n == null || n === "" ? "" : Number(n).toLocaleString("ja-JP
 const kibouWord = k => (!k ? "" : k === "最短" ? "最短" : kibouText(k));
 
 /* ---------- ようす ---------- */
-/** 材料屋ごと：unsent まだ送っていない／wait 返事待ち／answered 返事が来た */
-export const supState = s => (s.answer ? "answered" : s.unsent ? "unsent" : "wait");
+/** 材料屋ごと：unsent まだ送っていない／wait 返事待ち／answered 返事が来た／declined 辞退（見積しない。12/18 野村さん。返事待ちに数えない） */
+export const supState = s => (s.answer ? "answered" : s.declinedAt ? "declined" : s.unsent ? "unsent" : "wait");
 /** 見積ぜんたいのようす { key, label, color, solid }。まだ送っていない → 返事待ち → 返事が来た の順に、やることを出す */
 export function quoteState(q, now = Date.now()) {
   if (q.status === "ordered") return { key: "ordered", label: "注文した", color: "var(--grey)" };
@@ -48,12 +48,15 @@ export function quoteState(q, now = Date.now()) {
   const ss = Object.values(q.sups || {});
   if (ss.some(s => supState(s) === "unsent")) return { key: "unsent", label: "まだ送っていない", color: "var(--amber)", solid: true };
   const waiting = ss.filter(s => supState(s) === "wait");
+  const dn = ss.filter(s => supState(s) === "declined").length, live = ss.length - dn;   // 辞退した材料屋は数えない（12/18）
   if (waiting.length) {
     // パソコンの時計がサーバーより少しおくれていると、送った直後に -1日 になるので、0 より小さくしない（10/16）
     const first = Math.min(...waiting.map(s => s.sentAt || now)), d = Math.max(0, Math.floor((now - first) / DAY));
-    const got = ss.length - waiting.length;
-    return { key: "wait", label: `返事待ち・${d ? `${d}日` : "今日"}${got ? `（${got}/${ss.length} 来た）` : ""}`, color: "var(--amber)", solid: true };
+    const got = live - waiting.length;
+    const more = [got ? `${got}/${live} 来た` : "", dn ? `辞退 ${dn}` : ""].filter(Boolean).join("・");
+    return { key: "wait", label: `返事待ち・${d ? `${d}日` : "今日"}${more ? `（${more}）` : ""}`, color: "var(--amber)", solid: true };
   }
+  if (ss.length && !live) return { key: "declined", label: "全部の材料屋が辞退", color: "var(--danger)", solid: true };   // やめるか、材料屋を足す
   return { key: "answered", label: "返事が来た", color: "var(--blue)" };
 }
 export const isOpenQuote = q => q.status !== "ordered" && q.status !== "closed";
@@ -111,11 +114,12 @@ export function quoteCard(q) {
   const cheap = ans.length ? ans.reduce((m, x) => (x.answer.total < m.answer.total ? x : m)) : null;
   // 相見積もりは「いちばん安い店」、1つの店は見積の金額、注文したら注文した店。返事がまだなら品物
   const items = chosen && chosen.answer ? `注文した：${chosen.name} ${money(chosen)}`
+    : s.key === "declined" ? "全部の材料屋が辞退しました"   // 12/18
     : cheap && s.key !== "unsent" ? (sups.length > 1 ? `いちばん安い：${cheap.name} ${money(cheap)}` : `見積 ${money(cheap)}`)
     : qLines(q).map(([, l]) => lineText(l)).join("\n");
   return `
     <article class="ocard${isOpenQuote(q) ? "" : " cx"}${s.key === "unsent" ? " unsent" : ""}" tabindex="0" data-quote="${esc(q.id)}" style="--c:${s.color}">
-      <div class="card-head"><span class="sup">${esc(sups.map(x => x.name).join("・"))} <span class="tag">見積</span></span>
+      <div class="card-head"><span class="sup">${esc(sups.map(x => x.name + (supState(x) === "declined" ? "（辞退）" : "")).join("・"))} <span class="tag">見積</span></span>
         <span class="ochip${s.solid ? " solid" : s.key === "answered" ? " blue" : ""}">${esc(s.label)}</span></div>
       <div class="kouji"><span class="chuban">${esc(q.chuban)}</span><span class="kenmei">${esc(zenkana(q.kenmei || ""))}</span></div>
       <div class="items">${esc(items)}</div>
@@ -285,7 +289,8 @@ export function quoteHTML(q, ctx) {
           <textarea class="inp ta copybox" rows="12" readonly></textarea></div>`;
   const supCard = ([sid, x]) => {
     const st = supState(x), cur = quoteSup((ctx.sups || {})[sid] || {}), a = x.answer;
-    const editing = ui.editAns === sid || (open && !a);
+    const declined = st === "declined";   // 辞退（12/18）：返事の欄は出さない
+    const editing = ui.editAns === sid || (open && !a && !declined);
     // 相見積もりのときは、たためる（まだ送っていない店は、はじめから開いておく）
     const shown = !multi || (sid in ui.openSups ? ui.openSups[sid] : st === "unsent");
     let body = "";
@@ -294,7 +299,13 @@ export function quoteHTML(q, ctx) {
         (st === "unsent" ? `<p class="hint">送ったら「送った」を押してください（返事を先に入れても、送ったことになります）。</p>
           <div class="row"><button type="button" class="btn primary" data-qsent="${esc(sid)}">送った</button>
             ${multi && !x.sentAt ? `<button type="button" class="linkbtn muted" data-qremove="${esc(sid)}">この材料屋を外す</button>` : ""}</div>` : "") +
-        answerFormHTML(q, sid, a);
+        answerFormHTML(q, sid, a) +
+        // 辞退（12/18 野村さん）：材料屋から「見積できない」と言われたら。返事待ちに数えなくなる（あとで、もどせる）
+        (st === "wait" ? `<div class="row qdecl"><button type="button" class="btn" data-qdecl="${esc(sid)}">辞退（見積しない）</button>
+          <span class="hint">材料屋から「見積できない（辞退）」と返事が来たら押してください。返事待ちに数えなくなります（あとで、もどせます）。</span></div>` : "");
+    } else if (declined) {
+      body = `<p class="hint">${x.declinedAt ? `${md(x.declinedAt)} ` : ""}辞退${x.declinedBy ? `（${esc(x.declinedBy)}）` : ""}。この材料屋は見積をしません。返事待ちには数えません。</p>
+        ${open ? `<div class="row"><button type="button" class="linkbtn" data-qundecl="${esc(sid)}">辞退をもどす（返事待ちにもどす）</button></div>` : ""}`;
     } else if (a) {
       body = answerViewHTML(q, x) + (open ? `
         ${multi ? `<div class="row"><button type="button" class="btn" data-qaedit="${esc(sid)}">返事を直す</button></div>`
@@ -304,18 +315,23 @@ export function quoteHTML(q, ctx) {
         <details class="hidbox"><summary>見積依頼の文・もう一度送る</summary>${fb(sid, cur)}</details>` : "");
     }
     const sent = x.sentAt ? `${md(x.sentAt)} 送った（${esc(x.sentBy || "")}）` : "";
-    const lost = q.status === "ordered" && q.orderSup !== sid;
+    const lost = q.status === "ordered" && q.orderSup !== sid && !declined;   // 辞退した材料屋は、注文したあとも「辞退」のまま（12/18）
     return `
       <div class="qsup ${st}${lost ? " lost" : ""}" data-qs="${esc(sid)}">
         <div class="qsup-head"><b>${esc(x.name)}</b>${cur.send ? `<span class="tag">${esc(sendWord(cur))}</span>` : ""}
-          ${q.status === "ordered" && q.orderSup === sid ? '<span class="ochip blue">注文した</span>' : lost ? '<span class="ochip">見送り</span>'
+          ${q.status === "ordered" && q.orderSup === sid ? '<span class="ochip blue">注文した</span>' : declined ? '<span class="ochip">辞退</span>' : lost ? '<span class="ochip">見送り</span>'
             : st === "answered" ? '<span class="ochip blue">返事が来た</span>' : st === "unsent" ? '<span class="ochip solid">まだ送っていない</span>' : '<span class="ochip solid">返事待ち</span>'}
-          <span class="hint">${sent}${a && a.at ? `・${md(a.at)} 返事` : ""}</span>
-          ${multi ? `<button type="button" class="linkbtn" data-qtoggle="${esc(sid)}">${shown ? "とじる" : open && !a ? "ひらく（返事を入れる）" : "ひらく"}</button>` : ""}</div>
+          <span class="hint">${sent}${a && a.at ? `・${md(a.at)} 返事` : ""}${declined && x.declinedAt ? `・${md(x.declinedAt)} 辞退` : ""}</span>
+          ${multi ? `<button type="button" class="linkbtn" data-qtoggle="${esc(sid)}">${shown ? "とじる" : open && !a && !declined ? "ひらく（返事を入れる）" : "ひらく"}</button>` : ""}</div>
         ${shown ? body : ""}
       </div>`;
   };
-  const others = q.status === "ordered" ? sups.filter(([sid, x]) => sid !== q.orderSup && x.sentAt) : [];
+  // 注文したあとの「見送り」：辞退した材料屋は入れない（「見送りの連絡の文をコピー」も出さない。12/18）
+  const others = q.status === "ordered" ? sups.filter(([sid, x]) => sid !== q.orderSup && x.sentAt && supState(x) !== "declined") : [];
+  const decl = sups.filter(([, x]) => supState(x) === "declined");
+  const askClose = `<div class="confirm cxl"><p class="confirm-q">この見積依頼をやめますか？（注文はしません。あとで、もとにもどせます）</p>
+          <div class="confirm-btns"><button type="button" class="btn danger" data-qcloseyes>やめる</button><button type="button" class="btn" data-qcloseno>やめない</button></div></div>`;
+  const allDecl = open && s.key === "declined";   // 全部の材料屋が辞退（12/18）：「この見積依頼をやめる」を上に出す
   return `
     <div class="pw" id="quoteWrap">
       <div class="panel-head"><div>
@@ -324,14 +340,18 @@ export function quoteHTML(q, ctx) {
         <div class="kouji"><span class="kenmei">${esc(zenkana(q.kenmei || ""))}</span></div>
       </div><button type="button" class="x" data-close aria-label="閉じる">×</button></div>
       ${q.status === "ordered" ? `<div class="block act" style="--c:var(--blue)"><h3>${esc(((q.sups || {})[q.orderSup] || {}).name || "")} で注文しました</h3>
-          <p>${q.orderedAt ? `${md(q.orderedAt)} ${hm(q.orderedAt)}。` : ""}${others.length ? `ほかの材料屋（${esc(others.map(([, x]) => x.name).join("・"))}）は「見送り」になりました。` : ""}</p>
+          <p>${q.orderedAt ? `${md(q.orderedAt)} ${hm(q.orderedAt)}。` : ""}${others.length ? `ほかの材料屋（${esc(others.map(([, x]) => x.name).join("・"))}）は「見送り」になりました。` : ""}${decl.length ? `${esc(decl.map(([, x]) => x.name).join("・"))} は「辞退」のままです。` : ""}</p>
           <div class="row"><button type="button" class="btn" data-qorder="${esc(q.orderId || "")}">注文の画面を開く</button>
             ${others.map(([sid, x]) => `<button type="button" class="btn" data-qdecline="${esc(sid)}">${others.length > 1 ? `${esc(x.name)} への` : ""}見送りの連絡の文をコピー</button>`).join("")}</div>
           ${others.length ? `<div class="field" id="qDeclineFb" hidden><span class="lab">コピーした文（LINE・メールなどで送ってください。うまくコピーできなかったときは、ここを選んでコピーしてください）</span>
             <textarea class="inp ta copybox" rows="9" readonly></textarea></div>` : ""}</div>` : ""}
       ${q.status === "closed" ? `<div class="block"><p class="warn">この見積依頼はやめました${q.closedAt ? `（${md(q.closedAt)}・${esc(q.closedBy || "")}）` : ""}。</p>
           <button type="button" class="linkbtn" data-qreopen>もとにもどす</button></div>` : ""}
-      ${multi && sups.some(([, x]) => x.answer) ? compareHTML(q, sups, open, ui, ctx) : ""}
+      ${allDecl ? `<div class="block act" style="--c:var(--danger)"><h3>全部の材料屋が辞退しました</h3>
+          <p>注文できる材料屋がありません。この見積依頼をやめるときは、下の「この見積依頼をやめる」を押してください。ほかの材料屋に見積を出すときは「＋ 材料屋を足す」、辞退をまちがえたときは、材料屋の「辞退をもどす」を押してください。</p>
+          ${ui.askClose ? askClose : '<div class="row"><button type="button" class="btn primary" data-qclose>この見積依頼をやめる</button></div>'}</div>` : ""}
+      ${(() => { const cmp = sups.filter(([, x]) => supState(x) !== "declined");   // くらべる表に、辞退した材料屋は出さない（12/18）
+        return multi && cmp.some(([, x]) => x.answer) ? compareHTML(q, cmp, open, ui, ctx) : ""; })()}
       <div class="block"><h3>品物</h3><ul class="g-lines">${qLines(q).map(([, l]) => `<li>${esc(lineText(l))}</li>`).join("")}</ul>
         ${open ? '<div class="row"><button type="button" class="btn" data-qedit>見積依頼を直す</button></div>' : ""}</div>
       <div class="block"><dl class="dl">
@@ -345,8 +365,7 @@ export function quoteHTML(q, ctx) {
       <div class="qsups">${sups.map(supCard).join("")}</div>
       ${open ? addSupHTML(q, ui, ctx) : ""}
       <button type="button" class="btn big full close-big" data-close>閉じる</button>
-      ${open ? (ui.askClose ? `<div class="confirm cxl"><p class="confirm-q">この見積依頼をやめますか？（注文はしません。あとで、もとにもどせます）</p>
-          <div class="confirm-btns"><button type="button" class="btn danger" data-qcloseyes>やめる</button><button type="button" class="btn" data-qcloseno>やめない</button></div></div>`
+      ${open && !allDecl ? (ui.askClose ? askClose
         : '<div class="cx-low"><button type="button" class="linkbtn" data-qclose>この見積依頼をやめる（注文しない）</button></div>') : ""}
     </div>`;
 }
@@ -538,6 +557,7 @@ async function saveAnswer(q, sid, ans, file, dropOld, me) {
   const keepFile = !dropOld && !file && old ? old : null;
   const upd = { answer: { ...ans, ...(entry ? { file: entry } : keepFile ? { file: keepFile } : {}), at: serverTimestamp(), by: me.name } };
   if (x.unsent || !x.sentAt) Object.assign(upd, { unsent: null, sentAt: x.sentAt || serverTimestamp(), sentBy: x.sentBy || me.name });
+  if (x.declinedAt) Object.assign(upd, { declinedAt: null, declinedBy: null });   // 返事が来たら、辞退ではない（12/18）
   try {
     await update(ref(db, `zairyo/quotes/${q.id}/sups/${sid}`), upd);
   } catch (ex) {
@@ -615,7 +635,7 @@ export function wireQuote(w, ctx) {
     }, ex => { btn.disabled = false; btn.textContent = "返事を入れる"; prog.hidden = true; err.textContent = errorText(ex); });
   });
   w.addEventListener("click", e => {
-    const t = e.target.closest("[data-qcopy],[data-qsend],[data-qsent],[data-qaedit],[data-qaedno],[data-afout],[data-afdl],[data-qgo],[data-qgono],[data-qgoyes],[data-qbasho],[data-phyes],[data-phno],[data-qok],[data-qedit],[data-qclose],[data-qcloseyes],[data-qcloseno],[data-qreopen],[data-qorder],[data-qtoggle],[data-qremove],[data-qaddsup],[data-qaddone],[data-qaddno],[data-qdecline]");
+    const t = e.target.closest("[data-qcopy],[data-qsend],[data-qsent],[data-qaedit],[data-qaedno],[data-afout],[data-afdl],[data-qgo],[data-qgono],[data-qgoyes],[data-qbasho],[data-phyes],[data-phno],[data-qok],[data-qedit],[data-qclose],[data-qcloseyes],[data-qcloseno],[data-qreopen],[data-qorder],[data-qtoggle],[data-qremove],[data-qaddsup],[data-qaddone],[data-qaddno],[data-qdecline],[data-qdecl],[data-qundecl]");
     if (!t || t.disabled) return;
     const q = ctx.getQuote();
     if (!q) return;
@@ -694,7 +714,13 @@ export function wireQuote(w, ctx) {
     } else if (d.qorder) ctx.openOrder(d.qorder);
     /* 相見積もり（10/15） */
     else if (d.qtoggle) { ui.openSups = ui.openSups || {}; ui.openSups[d.qtoggle] = t.textContent.trim() !== "とじる"; ctx.redraw(); }
-    else if (d.qremove) {   // まだ送っていない材料屋を外す
+    else if (d.qdecl || d.qundecl) {   // 辞退にする・辞退をもどす（12/18 野村さん。押した日と人を残す）
+      const sid = d.qdecl || d.qundecl, name = ((q.sups || {})[sid] || {}).name || "";
+      t.disabled = true;
+      update(ref(db, `zairyo/quotes/${q.id}/sups/${sid}`), d.qdecl ? { declinedAt: serverTimestamp(), declinedBy: ctx.me.name || "事務所" } : { declinedAt: null, declinedBy: null })
+        .then(() => { if (ui.ordering === sid) ui.ordering = ""; toast(d.qdecl ? `${name} を「辞退」にしました（返事待ちに数えません）` : `${name} を返事待ちにもどしました`); ctx.redraw(); },
+          ex => { t.disabled = false; ctx.onErr(ex); });
+    } else if (d.qremove) {   // まだ送っていない材料屋を外す
       t.disabled = true;
       update(ref(db, `zairyo/quotes/${q.id}/sups`), { [d.qremove]: null }).then(() => { toast("材料屋を外しました"); ctx.redraw(); }, ex => { t.disabled = false; ctx.onErr(ex); });
     } else if ("qaddsup" in d) { ui.addSup = true; ctx.redraw(); }

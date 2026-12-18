@@ -454,6 +454,7 @@ ul.plain{margin:0;padding-left:1.2em}
 .cmp .min{display:inline-block;font-size:11px;font-weight:700;color:var(--on-amber);background:var(--amber-btn);border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
 .qorder-for{border-top:1px dashed var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px}
 .qsup.lost{opacity:.7;border-left-color:var(--line)}
+.qsup.declined{opacity:.75;border-left-color:var(--line)}   /* 辞退した材料屋（12/18） */
 @media (max-width:640px){.arow{grid-template-columns:repeat(3,minmax(0,1fr))}.arow .a-spec,.arow .a-amt{grid-column:1/-1}.arow.head{display:none}}
 .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .sup{font-weight:800;font-size:16px;line-height:1.35;min-width:0}
