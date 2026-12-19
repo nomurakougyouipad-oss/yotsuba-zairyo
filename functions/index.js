@@ -148,10 +148,19 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
   return { role: kind, name };
 });
 
+/** 材料屋のアプリの登録は、よつばの社内の端末（事務所・現場・在庫）ではできない（12/19 野村さん）。
+ *  同じブラウザは登録が1つだけなので、事務所のパソコンで材料屋の専用リンクを開いて登録すると、事務所の登録が材料屋に入れかわり、
+ *  事務所のアプリが合言葉の画面になっていた（12/19 小野建のためし）。材料屋のアプリは、別のブラウザ（シークレットの窓など）で開いてもらう。
+ *  小川P請求の端末は、今までどおり checkSwitch の文で止める。材料屋の端末どうし（別の材料屋に入れかえる）は今までどおり */
+const INSIDE_ROLES = ["genba", "office", "zaiko"];
+const INSIDE_MSG = "この端末はよつばの社内の端末です。材料屋のアプリは別のブラウザで開いてください";
+
 /** 材料屋の端末を登録する（専用リンクの鍵＋その材料屋の合言葉）。鍵がちがう・合言葉がちがうは、まちがいの回数に数える */
 async function registerSup(uid, data) {
   await checkLock(uid);
   await checkSwitch(uid, "sup");
+  const cur = (await db().ref(`zairyo/devices/${uid}/role`).get()).val();   // 社内の端末は断る（12/19。まちがいの回数には数えない）
+  if (INSIDE_ROLES.includes(cur)) throw new HttpsError("failed-precondition", INSIDE_MSG);
   const supId = await supIdByKey(data.key);
   if (!supId) {
     await countFail(uid);

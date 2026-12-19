@@ -61,6 +61,18 @@ function showCode(me) {
       </section>`;
     return;
   }
+  // よつばの社内の端末（事務所・現場・在庫）では、材料屋の登録をしない（12/19 野村さん。サーバーでも断る）。
+  // 同じブラウザは登録が1つだけなので、ここで登録すると、事務所などの登録が材料屋に入れかわってしまう
+  if (me && ["genba", "office", "zaiko"].includes(me.role)) {
+    main.innerHTML = `
+      <section class="card narrow-card">
+        <h2>この端末はよつばの社内の端末です</h2>
+        <p class="warn">材料屋のアプリは別のブラウザで開いてください。</p>
+        <p class="muted">この端末は、よつば建設工業の${me.role === "office" ? "事務所のパソコン" : me.role === "genba" ? "現場のスマホ" : "在庫のアプリ"}として登録されています。
+          ここで材料屋の登録をすると、そちらが使えなくなるので、登録できません。ためすときは、別のブラウザ（Edge なら Chrome など）か、シークレットの窓（InPrivate）でリンクを開いてください。</p>
+      </section>`;
+    return;
+  }
   main.innerHTML = `
     ${isIPhoneBrowser() ? IPHONE_NOTE : ""}
     <section class="card narrow-card">
@@ -68,7 +80,6 @@ function showCode(me) {
       <h2>はじめての登録</h2>
       ${me && me.removed ? '<p class="warn">この端末の登録は消されています。もう一度登録してください。</p>' : ""}
       ${me && me.lost ? '<p class="warn">この端末に覚えていた登録が、消えていました。もう一度登録してください。</p>' : ""}
-      ${me && (me.role === "genba" || me.role === "office") ? '<p class="warn">この端末は、よつば建設工業の社内の端末として登録されています。ここで登録すると、材料屋のアプリに変わります。</p>' : ""}
       <form id="codeForm" class="form" novalidate>
         <div class="field">
           <label for="code">合言葉</label>
