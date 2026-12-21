@@ -6,8 +6,14 @@
 //   （手書きの請求書・請求書と納品書が1枚に写っていて2回数えたときも、ここで止まる。11/20 持ち主）
 // - 合わせ方：納品書の番号（書き方のちがい「-1」「/001」・頭の0・ハイフンはそろえる）→ 番号がないときは 注番・日付・金額
 // - 「合う」「金額がちがう」「請求書にない」「アプリにない」に分ける。くらべるのは税抜だけ（税のかけ方は材料屋ごとにちがう）
+// - 12/21 野村さん（事務員さん「請求書の処理がよくわからない」・菅機械11月）：
+//   ・同じ番号の納品書がアプリに2つ以上（注文を分けて入れた：036942 返品 -610 と 15,570）なら、足して1枚としてくらべる
+//   ・番号で合った納品書に、同じ注番の「金額まだ」の注文の品物が入っていたら「まとめて入っている（0円）」（二重に入れない）
+//   ・番号で合わない伝票は、「金額まだ」の注文と 注番＋品名＋日付 で合わせる。1つなら「この注文に請求書の金額を入れる」、2つ以上なら「どの注文ですか？」
+//   ・のこりは「入れなくてよい分」（ガス・修理・注番なし など、わけの言葉をつける）
 import { call } from "./firebase.js";
 import { openScan, scanParts } from "./nouhin.js";
+import { sameThing } from "./chumon.js";
 
 const MAX_IMAGES = 4;   // 1回にわたす絵（サーバーの INV_MAX_IMAGES と同じ）
 
@@ -95,10 +101,14 @@ export function invoiceSlips(rows) {
       if (r.kind === "memo") continue;
     }
     const k = r.no ? "N:" + normNo(r.no) : `D:${r.date || ""}|${normChuban(r.chuban)}`;
-    const g = m.get(k) || { key: k, no: r.no || "", date: r.date || "", chubans: new Set(), amount: 0, sub: null, n: 0 };
+    const g = m.get(k) || { key: k, no: r.no || "", date: r.date || "", chubans: new Set(), amount: 0, sub: null, n: 0, items: [], texts: [] };
     if (!g.date && r.date) g.date = r.date;
     const c = normChuban(r.chuban); if (c) g.chubans.add(c);
-    if (r.kind === "item" && r.amount != null) { g.amount += Number(r.amount) || 0; g.n++; }
+    if (r.text) g.texts.push(String(r.text));   // 品名・工事名（金額まだの注文と品名で合わせる。12/21）
+    if (r.kind === "item" && r.amount != null) {
+      g.amount += Number(r.amount) || 0; g.n++;
+      g.items.push({ text: String(r.text || ""), amount: Number(r.amount) || 0, qty: r.qty ?? null, unit: r.unit || "", price: r.price ?? null });   // 納品書の品物の行にする（12/21）
+    }
     if (r.kind === "subtotal" && r.amount != null) g.sub = (g.sub || 0) + (Number(r.amount) || 0);
     m.set(k, g);
   }
@@ -113,15 +123,23 @@ export function checkInvoice(inv) {
 
 /* ---------- アプリの納品書と合わせる ---------- */
 /** invSlips … invoiceSlips の答え、app … [{ key, o, sid, s: {no, date, amount}, month }]（請求まだの納品書）、
- *  bare … [{ key, o }]（納品書がない注文）、month … いまえらんでいる「○月分」
- *  → { ok: [{x, v}], diff: [{x, v}], notInApp: [v], notOnInv: [x] }（x＝アプリの納品書・v＝請求書の納品書） */
-export function matchInvoice(invSlips, app, bare, month) {
+ *  bare … [{ key, o }]（納品書がない注文＝金額まだ）、month … いまえらんでいる「○月分」
+ *  → { ok: [{x, v}], diff: [{x, v}], notInApp: [v], notOnInv: [x],
+ *      cover: [{x, by, rows}]（x＝金額まだの注文・by＝その品物が入っているアプリの納品書。0円でまとめる）,
+ *      add: [{x, v}]（金額まだの注文に、請求書の納品書 v の金額を入れる）, ask: [{v, cands: [x]}]（どの注文か、えらんでもらう） }
+ *  （x＝アプリの納品書・v＝請求書の納品書。番号を2つの注文に分けて入れた納品書は、v.split（いくつに分けたか）・v.whole（請求書の金額）） */
+export function matchInvoice(invSlips, app, bare, month, { billed = [] } = {}) {   // billed＝もう請求ずみの納品書（番号が合う伝票は、金額まだの注文と合わせない。12/21）
   const used = new Set(), pairs = [], left = [];
   const amt = x => Math.round(Number(x.s ? x.s.amount : x.o.nouhin) || 0);
-  // 1. 番号で合わせる（どちらにも番号があるとき）
+  // 1. 番号で合わせる（どちらにも番号があるとき）。同じ番号の納品書がアプリに2つ以上（注文を分けて入れた）なら、足してくらべる（12/21）
   for (const v of invSlips) {
-    const x = v.no ? app.find(a => !used.has(a.key) && a.s.no && sameNo(a.s.no, v.no)) : null;
-    if (x) { used.add(x.key); pairs.push({ x, v }); } else left.push(v);
+    const xs = v.no ? app.filter(a => !used.has(a.key) && a.s.no && sameNo(a.s.no, v.no)) : [];
+    if (!xs.length) { left.push(v); continue; }
+    xs.forEach(x => used.add(x.key));
+    if (xs.length === 1) { pairs.push({ x: xs[0], v }); continue; }
+    const tot = xs.reduce((t, x) => t + amt(x), 0);
+    // 足して合えば、どれも自分の金額で「合う」。合わなければ、ちがいを最後の1枚にのせる（「金額がちがう」）
+    xs.forEach((x, i) => pairs.push({ x, v: { ...v, amount: tot === v.amount || i < xs.length - 1 ? amt(x) : v.amount - (tot - amt(x)), split: xs.length, whole: v.amount } }));
   }
   // 2. 番号で合わなかったもの：注番＋日付 → 注番＋金額 → 日付＋金額（請求書かアプリのどちらかに番号がないときだけ）
   const notInApp = [];
@@ -140,5 +158,76 @@ export function matchInvoice(invSlips, app, bare, month) {
   }
   const ok = pairs.filter(p => amt(p.x) === p.v.amount), diff = pairs.filter(p => amt(p.x) !== p.v.amount);
   const notOnInv = app.filter(a => !used.has(a.key) && a.month === month);
-  return { ok, diff, notInApp, notOnInv };
+  // 3. まとめて入っている（12/21 菅機械11月：YY26086 のライト・ゴム、SB26002 のキリ）：番号で合ったアプリの納品書に、
+  //    同じ注番の「金額まだ」の注文の品物が入っている（その納品書の注文の品物ではない行）→ その注文は 0円でまとめる。金額は二重に入れない
+  const cover = [];
+  for (const b of bare) {
+    if (used.has(b.key)) continue;
+    const ch = normChuban(b.o.chuban), lines = Object.values(b.o.lines || {}).map(l => l.spec).filter(Boolean);
+    if (!ch || !lines.length) continue;
+    const hits = pairs.filter(p => p.x.s && p.x.o.id !== b.o.id && normChuban(p.x.o.chuban) === ch && dayOf(b.o.orderedAt) <= (p.x.s.date || "")).map(p => {
+      const own = Object.values(p.x.o.lines || {}).map(l => l.spec);
+      // その納品書の注文の品物ではない行（アプリの納品書の行と、請求書の品名）
+      const hay = [...Object.values(p.x.s.rows || {}).map(r => r.spec), ...(p.v.texts || [])].filter(t => t && !own.some(s => ownHit(s, t)));
+      const rows = lines.map(l => hay.find(t => nameHit(l, t))).filter(Boolean);
+      return rows.length === lines.length ? { p, rows } : null;
+    }).filter(Boolean);
+    const one = [...new Map(hits.map(h => [h.p.x.key, h])).values()];
+    if (one.length === 1) { used.add(b.key); cover.push({ x: b, by: one[0].p.x, rows: one[0].rows }); }
+  }
+  // 4. 番号で合わない伝票を、「金額まだ」の注文と 注番＋品名＋日付（注文した日が伝票の日より前で、45日まで）で合わせる（12/21）
+  const add = [], ask = [], out = [];
+  for (const v of notInApp) {
+    if (v.no && billed.some(a => a.s && a.s.no && sameNo(a.s.no, v.no))) { out.push(v); continue; }
+    const cands = v.chubans.length ? bare.filter(b => !used.has(b.key) && v.chubans.includes(normChuban(b.o.chuban)) && dayOk(b.o.orderedAt, v.date)
+      && Object.values(b.o.lines || {}).some(l => (v.texts || []).some(t => nameHit(l.spec, t)))) : [];
+    if (cands.length === 1) { used.add(cands[0].key); add.push({ x: cands[0], v }); }
+    else if (cands.length > 1) ask.push({ v, cands });
+    else out.push(v);
+  }
+  return { ok, diff, notInApp: out, notOnInv, cover, add, ask };
+}
+/** 同じ品物らしさの点（注番が同じ注文どうしでくらべる。12/21 菅機械）：
+ *  品番（英字と数字がまざった4字以上：SOL10PIR60K・TD002G）が同じ 3点・大きさの数（4.9・3×10）が同じ 2点・
+ *  品名の同じ言葉（カタカナ・英字・漢字2字。sameThing と同じ見方）1つ1点（2点まで）・よく使う言いかえ（キリ＝ドリル）1点。
+ *  2点から「同じ品物」。1点（「インパクト」だけ同じ など）では決めない（注文「インパクトレンチ修理」と納品書「インパクト用ソケット」） */
+const SYN = [["キリ", "ドリル"], ["キリ", "ビット"], ["パッキン", "ガスケット"], ["パッキン", "ゴム"]];
+const nmNorm = s => String(s || "").normalize("NFKC").toUpperCase().replace(/\s+/g, "").replace(/[×*＊]/g, "X");
+// 大きさの数：「3X10X2000」は「3X10」「10X2000」もふくめる（ゴムパッキン t3×10×2000mm と NBRゴム t3×10×1000L）
+const sizes = s => (nmNorm(s).match(/\d+(?:\.\d+)?(?:X\d+(?:\.\d+)?)+|\d+\.\d+/g) || []).flatMap(w => { const p = w.split("X"); return [w, ...p.slice(1).map((x, i) => p[i] + "X" + x)]; });
+const hinban = s => (String(s || "").normalize("NFKC").toUpperCase().replace(/[-‐－―]/g, "").match(/[A-Z0-9]{4,}/g) || []).filter(w => /[A-Z]/.test(w) && /\d/.test(w));
+const UNIT_W = new Set(["MM", "CM", "KG", "SQ", "ML", "PC", "PCS", "SET", "M3"]);
+const words = s => { const t = String(s || "").normalize("NFKC").toUpperCase().replace(/[-‐－―]/g, ""); return [...(t.match(/[ァ-ヴー]{2,}|[A-Z]{2,}/g) || []).filter(w => !UNIT_W.has(w)), ...(t.match(/[一-龯]{2,}/g) || []).flatMap(w => [...w].slice(1).map((c, i) => w[i] + c))]; };
+export function nameScore(a, b) {
+  let n = 0;
+  const ha = hinban(a), hb = hinban(b);
+  if (ha.some(x => hb.some(y => x === y || (x.length >= 6 && y.includes(x)) || (y.length >= 6 && x.includes(y))))) n += 3;
+  if (sizes(a).some(x => sizes(b).includes(x))) n += 2;
+  const wa = [...new Set(words(a))], wb = words(b);
+  n += Math.min(2, wa.filter(x => wb.some(y => x === y || (x.length >= 3 && y.includes(x)) || (y.length >= 3 && x.includes(y)))).length);
+  const A = nmNorm(a), B = nmNorm(b);
+  if (SYN.some(([x, y]) => (A.includes(x) && B.includes(y)) || (A.includes(y) && B.includes(x)))) n += 1;
+  return n;
+}
+/** 同じ品物らしいか（2点から） */
+export const nameHit = (a, b) => nameScore(a, b) >= 2;
+/** その納品書の注文の品物らしいか（1点からそうみなす。ほかの注文の品物の行だけをくらべるため） */
+const ownHit = (a, b) => sameThing(a, b) || nameScore(a, b) >= 1;
+/** 注文した日（時刻）→ "YYYY-MM-DD"（日本の日付） */
+const dayOf = t => (Number(t) > 0 ? new Date(Number(t) + 9 * 3600e3).toISOString().slice(0, 10) : "");
+/** 注文した日が、伝票の日より前（同じ日もよい）で、45日までか */
+function dayOk(t, date) {
+  const d = dayOf(t);
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return !!d;
+  const gap = (Date.parse(date) - Date.parse(d)) / 864e5;
+  return gap >= 0 && gap <= 45;
+}
+/** 入れなくてよい分（アプリで注文していない伝票）の、わけの言葉（12/21） */
+export function outWhy(v) {
+  const t = (v.texts || []).join(" ");
+  if (/アルゴン|炭酸ガス|酸素|アセチレン|プロパン|窒素|ヘリウム|ガス\s*\d|ボンベ/.test(t) && !/容器|使用料/.test(t)) return "ガス";
+  if (/容器|使用料|レンタル/.test(t)) return "容器代・使用料";
+  if (/修理|工賃|点検/.test(t)) return "修理";
+  if (!v.chubans.length) return "注番なし";
+  return "アプリで注文していない物";
 }

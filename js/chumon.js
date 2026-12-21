@@ -869,14 +869,48 @@ export function billPeriod(month, d) {
   return { from: ymdOf(new Date(py, pm - 1, Math.min(d, lastOf(py, pm)) + 1)), to: ymdOf(new Date(y, mo - 1, Math.min(d, lastOf(y, mo)))) };
 }
 /** 材料屋ごとに、請求書で請求ずみにする。picks = [{ o, sid（納品書の番号。null＝納品書がない注文）, amount（請求書の金額） }]
- *  inv = { no, date, total, month, from, to }。どの請求書でしめたかを /zairyo/invoices に残す。返り値：請求書の記録の番号 */
+ *  inv = { no, date, total, month, from, to }。どの請求書でしめたかを /zairyo/invoices に残す。返り値：請求書の記録の番号
+ *  12/21（菅機械の11月分）：納品書がない注文（金額まだ）に、
+ *   slip＝{ no, date, rows:[{ spec, amount, qty, unit, price }] } … 請求書の伝票を、この注文の納品書として入れる（by は「名前（請求書から）」）
+ *   with＝{ oid, sid, at } … ほかの注文の納品書にまとめて入っている（0円）。sid が null なら、この請求書で oid に入れた納品書にまとめる */
 export async function billSlips(sup, picks, inv, me) {
   const iid = push(ref(db, "zairyo/invoices")).key, upd = {}, orders = {}, slips = {}, by = new Map();
   for (const p of picks) { const g = by.get(p.o.id) || { o: p.o, list: [] }; g.list.push(p); by.set(p.o.id, g); }
   const billed = (b, amount) => Object.assign(upd, { [`${b}/status`]: "billed", [`${b}/seikyu`]: Math.round(amount), [`${b}/billedAt`]: serverTimestamp(), [`${b}/billedBy`]: me.name, [`${b}/invoiceId`]: iid });
+  const isYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+  const invTxt = inv.no ? `請求書 No.${inv.no}` : "請求書";
+  // 請求書の伝票を、納品書がない注文の納品書として入れる（先にする：まとめる注文が、この納品書の番号を使う）
+  const made = {};   // 注文の番号 → 入れた納品書の番号
+  for (const { o, list } of by.values()) {
+    const p = list.find(x => x.slip);
+    if (!p || slipsOf(o).length) continue;
+    const b = `zairyo/orders/${o.id}`, sid = push(ref(db, `${b}/slips`)).key, s = p.slip, amt = Math.round(p.amount), rows = {};
+    (s.rows || []).slice(0, 99).forEach((r, i) => {
+      const x = { spec: String(r.spec || "").trim().slice(0, 300) || "（品名なし）", amount: Math.round(Number(r.amount) || 0) };
+      if (Number.isFinite(r.qty) && Math.abs(r.qty) < 1e6) x.qty = r.qty;
+      if (r.unit) x.unit = String(r.unit).slice(0, 10);
+      if (Number.isFinite(r.price) && Math.abs(r.price) < 1e9) x.price = Math.round(r.price);
+      rows[`r${String(i + 1).padStart(2, "0")}`] = x;
+    });
+    if (!Object.keys(rows).length) rows.r01 = { spec: "（請求書の金額）", amount: amt };
+    upd[`${b}/slips/${sid}`] = { ...(s.no ? { no: String(s.no).slice(0, 40) } : {}), date: isYmd(s.date) ? s.date : inv.date, amount: amt, rows,
+      by: `${me.name || "事務所"}（請求書から）`.slice(0, 40), at: serverTimestamp(), inv: iid, invAmt: amt };
+    upd[`${b}/nouhin`] = amt;
+    (slips[o.id] = slips[o.id] || {})[sid] = amt;
+    made[o.id] = sid;
+    logUpd(upd, o, me, `${invTxt}の伝票${s.no ? ` No.${s.no}` : ""}（${yen(amt)}円）を、この注文の納品書として入れて、請求ずみにした`);
+  }
   for (const { o, list } of by.values()) {
     const b = `zairyo/orders/${o.id}`, all = slipsOf(o);
     orders[o.id] = list.reduce((t, p) => t + Math.round(p.amount), 0);
+    if (made[o.id]) { billed(b, orders[o.id]); continue; }
+    const w = !all.length && orders[o.id] === 0 && (list.find(x => x.with) || {}).with;
+    const wsid = w && (w.sid || made[w.oid]);
+    if (wsid) {   // ほかの注文の納品書にまとめて入っている（0円）
+      withUpd(upd, o, w.oid, wsid, me, w.at);
+      logUpd(upd, o, me, `${invTxt}で、${w.no ? `伝票 No.${w.no}（` : ""}${w.chuban || ""} ${w.what || "ほかの注文"} の納品書${w.no ? "）" : ""}にまとめて入っていたので、0円で請求ずみにした`);
+      billed(b, 0); continue;
+    }
     if (!all.length) { billed(b, orders[o.id]); continue; }   // 納品書がない注文は、注文ごと
     const now = {};
     for (const p of list) {

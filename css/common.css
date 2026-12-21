@@ -823,6 +823,15 @@ ul.plain{margin:0;padding-left:1.2em}
 .sup-ok{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:700;cursor:pointer}
 .sup-ok input{width:22px;height:22px;flex:none;accent-color:var(--amber-btn)}
 .brow.b-none{grid-template-columns:minmax(0,1fr) auto;color:var(--muted)}
+/* 請求書の伝票の合わせ方（12/21）：入れなくてよい分（灰色）・どの注文ですか？・合計のたしかめ */
+.brow.b-out .b-items{display:block}
+.brow.b-out .linkbtn{display:block;font-size:13px}
+.b-ask{border:2px solid var(--amber);border-radius:8px;padding:8px 10px;margin:6px 0;display:flex;flex-direction:column;gap:4px}
+.b-ask .b-top,.b-ask .b-items,.b-ask .hint{margin:0}
+.b-ask .row{gap:8px;flex-wrap:wrap}
+.b-tally{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line);font-size:14px}
+.b-tally.ok{color:var(--blue);font-weight:700}
+.b-tally.bad{color:var(--danger);font-weight:700}
 .okmsg{margin:0;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--blue);color:var(--blue);font-weight:700}
 @media (max-width:520px){ .brow{grid-template-columns:1fr} }
 /* 写真・リンク・ネットでさがす（11章 6） */

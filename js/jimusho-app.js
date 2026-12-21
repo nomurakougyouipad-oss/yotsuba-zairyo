@@ -11,7 +11,7 @@ import { db, auth } from "./firebase.js";
 import { $, esc, zenkana, toast, runChecks, openSheet, closeSheet, keepPlace } from "./common.js";
 import { errorText } from "./touroku.js";
 import { normCatalog, lineText, fmtQty, kibouText, ymd } from "./tanomu.js";
-import { orderText, sendUrl, sendLabel, draftOrder, placeOrder, cancelOrder, ST, isLate, markArrived, markSent, isAppSup, appSentFields, sendToApp, supStateText, deliverPlan, backToWait, yen, toPrice, cost, slipsOf, addSlip, removeSlip, fixSupSlip, markBilled, backToArrived, billSlips, shimeOf, shimeText, billMonth, billPeriod, azkText, orderPdf, pdfLine, npSlipsOf, npDupOf, deliveredRows, notInOrder, checksOrd, sameThing, removeNpSlip, setRowOrd, lineDone, isLineOrder, LINE_NOTE, slipScans, isReturnSlip, hasReturn, isKakou, partOf, gotList, markGot, lineStates, lineCount, cancelLine, uncancelLine, unGotLine, setLineWait, CX_WHY, WAIT_WHY, waitText, WDAY_MAX, WMEMO_MAX, PAPER_KIND, perLine, coveredBy, withOf, unWith, linesShort, FREE_PLACE, freePlace } from "./chumon.js";
+import { orderText, sendUrl, sendLabel, draftOrder, placeOrder, cancelOrder, ST, isLate, markArrived, markSent, isAppSup, appSentFields, sendToApp, supStateText, deliverPlan, backToWait, yen, toPrice, cost, slipsOf, addSlip, removeSlip, fixSupSlip, markBilled, backToArrived, billSlips, toSigned, shimeOf, shimeText, billMonth, billPeriod, azkText, orderPdf, pdfLine, npSlipsOf, npDupOf, deliveredRows, notInOrder, checksOrd, sameThing, removeNpSlip, setRowOrd, lineDone, isLineOrder, LINE_NOTE, slipScans, isReturnSlip, hasReturn, isKakou, partOf, gotList, markGot, lineStates, lineCount, cancelLine, uncancelLine, unGotLine, setLineWait, CX_WHY, WAIT_WHY, waitText, WDAY_MAX, WMEMO_MAX, PAPER_KIND, perLine, coveredBy, withOf, unWith, linesShort, FREE_PLACE, freePlace } from "./chumon.js";
 import { renderSettings } from "./settei.js";
 import { photosHTML, fillPhotos, attachHTML, linkLabel, shopOf, pageLink, SHOPS } from "./shashin.js";
 import { openLineOrder } from "./line-chumon.js";
@@ -26,7 +26,7 @@ import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
 import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkMatch, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen, zkForOrder } from "./zaiko.js";
-import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice } from "./seikyu-ai.js";
+import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice, outWhy } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput, placeHintOf, placeHintHTML } from "./basho.js";
 import { initNav, go as navGo, back as navBack, pushSnap, snapNow } from "./modoru.js";
@@ -1802,7 +1802,8 @@ export function startOfficeApp(main, me) {
      「請求まだ」の納品書が、はじめから全部チェックされて出る。請求書の合計が同じなら、ボタン1つで全部「請求ずみ」。
      ちがうときだけ、手がかり（ちがいと同じ金額の納品書・ほかの月の同じ金額の納品書・金額でさがす）を出す。請求ずみは納品書ごと（chumon.js billSlips） */
   const bulk = { sup: "", month: "", pick: {}, amt: {}, totalManual: false, armed: false, done: "", find: "", extra: new Set(), total: "", no: "", date: "",   // extra＝この請求書に足した、ほかの月の納品書
-    ai: null, aiBusy: false, aiStep: "", aiErr: "", after: null };   // after＝請求ずみにしたあと（つぎの月は「○月分を見る」を押すまで出さない。12/2）   // ai＝AI で読んだ請求書と、合わせた結果（11/20）
+    ai: null, aiBusy: false, aiStep: "", aiErr: "", after: null,   // after＝請求ずみにしたあと（つぎの月は「○月分を見る」を押すまで出さない。12/2）   // ai＝AI で読んだ請求書と、合わせた結果（11/20）
+    choose: {}, askOut: new Set(), manual: new Set() };   // 12/21：choose＝請求書の納品書（key）ごとにえらんだ「金額まだ」の注文・askOut＝「どれでもない」にした伝票・manual＝「アプリの注文だった」を開いた伝票
   const supName = id => ((st.sups || {})[id] || {}).name || ((st.orders || []).find(o => o.supplier === id) || {}).supplierName || id;
   /** その材料屋の「請求まだ」：納品書ごと（slips）と、納品書がない注文（bare）。key＝"注文/納品書"（納品書がない注文は "注文/-"） */
   function unbilledOf(sid) {
@@ -1848,10 +1849,44 @@ export function startOfficeApp(main, me) {
         ${bulk.aiErr ? `<p class="err">${esc(bulk.aiErr)}</p>` : ""}
       </div>`;
   }
+  /** AI で読んだ請求書の、えらんだあとの形（12/21）
+   *  slipFor：「金額まだ」の注文の key → 請求書の納品書 v（この注文に、請求書の金額で納品書を入れる）
+   *  withFor：「金額まだ」の注文の key → { oid, sid, at }（アプリの納品書にまとめて入っている）か { main: key }（いっしょにえらんだ注文の、新しい納品書にまとめて入っている）
+   *  out：入れなくてよい分（灰色）・pending：まだえらんでいない「どの注文ですか？」 */
+  function invPlan(a) {
+    const slipFor = new Map(), withFor = new Map(), out = [], pending = [];
+    if (!a) return { slipFor, withFor, out, pending };
+    const bareOf = new Map(unbilledOf(bulk.sup).bare.map(x => [x.key, x]));
+    for (const p of a.res.add || []) slipFor.set(p.x.key, p.v);
+    for (const c of a.res.cover || []) withFor.set(c.x.key, { oid: c.by.o.id, sid: c.by.sid, at: c.by.o.orderedAt || 0 });
+    // えらんだ注文：注文した日がいちばん早い注文に金額を入れて、のこりはその納品書にまとめる
+    const take = (v, keys) => {
+      const ks = (keys || []).filter(k => bareOf.has(k) && !slipFor.has(k) && !withFor.has(k)).sort((x, y) => (bareOf.get(x).o.orderedAt || 0) - (bareOf.get(y).o.orderedAt || 0));
+      if (!ks.length) return false;
+      slipFor.set(ks[0], v); ks.slice(1).forEach(k => withFor.set(k, { main: ks[0] }));
+      return true;
+    };
+    for (const q of a.res.ask || []) if (!take(q.v, bulk.choose[q.v.key])) (bulk.askOut.has(q.v.key) ? out : pending).push(q.v);
+    for (const v of a.res.notInApp) if (!take(v, bulk.choose[v.key])) out.push(v);
+    return { slipFor, withFor, out, pending };
+  }
+  /** えらびなおしたら、えらんだ注文にチェックと金額を入れる（請求書の金額・まとめるのは0円）。えらばなくなった注文は、チェックを外して金額を空に（12/21） */
+  function invSync(before) {
+    const after = invPlan(bulk.ai);
+    const role = (pl, k) => pl.slipFor.has(k) ? "s:" + pl.slipFor.get(k).key : pl.withFor.has(k) ? "w:" + JSON.stringify(pl.withFor.get(k)) : "";
+    for (const k of new Set([...before.slipFor.keys(), ...before.withFor.keys(), ...after.slipFor.keys(), ...after.withFor.keys()])) {
+      const r = role(after, k);
+      if (r === role(before, k)) continue;
+      if (!r) { bulk.pick[k] = false; bulk.amt[k] = ""; continue; }
+      bulk.pick[k] = true;
+      bulk.amt[k] = after.slipFor.has(k) ? yen(after.slipFor.get(k).amount) : "0";
+    }
+  }
   function invResultHTML(u, row) {
     const a = bulk.ai, byKey = new Map([...u.slips, ...u.bare].map(x => [x.key, x]));
     const cur = p => byKey.get(p.x.key);
     const ok = a.res.ok.filter(cur), diff = a.res.diff.filter(cur), none = a.res.notOnInv.map(x => byKey.get(x.key)).filter(Boolean);
+    const cover = (a.res.cover || []).filter(cur), add = (a.res.add || []).filter(cur), plan = invPlan(a);
     const chk = a.chk, inv = a.inv;
     const dTxt = s => s.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, "$1/$2/$3");
     const mTxt = a.invMonth ? `${Number(a.invMonth.slice(5))}月分・` : "";
@@ -1870,18 +1905,56 @@ export function startOfficeApp(main, me) {
              <p>読みまちがいかもしれないので、チェックは入れていません。請求書を見ながら、合う納品書にチェックを入れてください。${okBtn}</p>`
           : `<p>御買上額（税抜）<b>${yen(chk.kaiage)}円</b>・明細を足すと <b>${yen(chk.sum)}円</b>：合いません。</p>
              <p>AI の読みまちがいかもしれません。チェックは入れていません。請求書を見ながら、1つずつチェックしてください。${okBtn}</p>`;
-    // ア（12/2）：この請求書の納品書が、アプリでどうなっているかのまとめ
-    const nTot = ok.length + diff.length + (a.res.billed || []).length + a.res.notInApp.length;
+    // ア（12/2）：この請求書の納品書が、アプリでどうなっているかのまとめ。12/21：アプリの分＋入れなくてよい分＝御買上額 のたしかめ
     const pre = a.res.pre || [];
     const already = invAlready(a);
+    const nTot = invSlips(a).length;
+    const split = ok.filter(p => p.v.split).length;
+    const newSlips = [...plan.slipFor.values()];
+    const appAmt = sumOf(ok.map(p => p.v)) + sumOf(diff.map(p => p.v)) + sumOf(newSlips);
+    const outAmt = sumOf(plan.out) + billedAmt, pendAmt = sumOf(plan.pending);
+    const whyN = {}; plan.out.forEach(v => { const w = outWhy(v); whyN[w] = (whyN[w] || 0) + 1; });
     const lines = [
-      ok.length ? `アプリの納品書と合う：<b>${ok.length}枚</b>・${yen(sumOf(ok.map(p => p.v)))}円（${okNow === ok.length ? "チェックを入れました" : okNow ? `${okNow}枚にチェック` : "チェックは入れていません"}）` : "",
+      ok.length ? `アプリの納品書と合う：<b>${new Set(ok.map(p => p.v.key)).size}枚</b>${split ? `（アプリでは ${ok.length}件）` : ""}・${yen(sumOf(ok.map(p => p.v)))}円（${okNow === ok.length ? "チェックを入れました" : okNow ? `${okNow}枚にチェック` : "チェックは入れていません"}）${split ? `<br><small>番号が同じ納品書を、アプリで2つ以上の注文に分けて入れているものも、足して合わせました</small>` : ""}` : "",
       diff.length ? `金額がちがう：<b>${diff.length}枚</b>（下で見て、チェックしてください）` : "",
+      (n => n ? `ほかの注文の納品書に、まとめて入っている：<b>${n}件</b>（0円。金額は二重に入れません）` : "")(cover.length + [...plan.withFor.values()].filter(w => w.main).length),   // えらんだ2つめの注文も（12/21）
+      newSlips.length ? `「金額まだ」の注文に、請求書の金額を入れる：<b>${newSlips.length}件</b>・${yen(sumOf(newSlips))}円` : "",
+      plan.pending.length ? `どの注文か、えらんでください：<b>${plan.pending.length}枚</b>・${yen(pendAmt)}円` : "",
       (a.res.billed || []).length ? `もう請求ずみ：<b>${a.res.billed.length}枚</b>・${yen(billedAmt)}円` : "",
-      a.res.notInApp.length ? `アプリに納品書がない：<b>${a.res.notInApp.length}枚</b>・${yen(sumOf(a.res.notInApp))}円${pre.length ? `（うち ${pre.length}枚は ${md(a.first)} にアプリを使いはじめる前の分）` : ""}` : "",
+      plan.out.length ? `入れなくてよい分（アプリで注文していない物）：<b>${plan.out.length}枚</b>・${yen(sumOf(plan.out))}円（${Object.entries(whyN).map(([w, n]) => `${w} ${n}枚`).join("・")}）${pre.length ? `<br><small>うち ${pre.length}枚は ${md(a.first)} にアプリを使いはじめる前の分</small>` : ""}` : "",
     ].filter(Boolean);
+    const kaiage = chk.kaiage;
+    const tally = kaiage == null || !inv.isInvoice ? "" : plan.pending.length
+      ? `<p class="b-tally">アプリの分 ${yen(appAmt)}円 ＋ 入れなくてよい分 ${yen(outAmt)}円 ＋ まだえらんでいない ${yen(pendAmt)}円 ＝ ${yen(appAmt + outAmt + pendAmt)}円（御買上額 ${yen(kaiage)}円）</p>`
+      : `<p class="b-tally ${appAmt + outAmt === kaiage ? "ok" : "bad"}">アプリの分 ${yen(appAmt)}円 ＋ 入れなくてよい分 ${yen(outAmt)}円 ＝ <b>${yen(appAmt + outAmt)}円</b>${appAmt + outAmt === kaiage ? `：御買上額（${yen(kaiage)}円）と同じです` : `：御買上額（${yen(kaiage)}円）と ${yen(Math.abs(kaiage - appAmt - outAmt))}円 ちがいます`}</p>`;
     const vline = v => `${v.date ? md(v.date) + "・" : ""}No.${v.no || "（番号なし）"}${v.chubans.length ? "・" + v.chubans.join("・") : ""}`;
-    const sec = (title, n, body, hint = "") => `<h4 class="b-sub">${title}（${n}枚）</h4>${hint ? `<p class="hint">${hint}</p>` : ""}${n ? `<div class="brows">${body}</div>` : ""}`;
+    const vtext = v => (v.texts || []).filter(Boolean).slice(0, 3).join("／");
+    const sec = (title, n, body, hint = "", unit = "枚") => `<h4 class="b-sub">${title}（${n}${unit}）</h4>${hint ? `<p class="hint">${hint}</p>` : ""}${n ? `<div class="brows">${body}</div>` : ""}`;
+    const oline = x => `${md(x.o.orderedAt)} 注文・<span class="chuban">${esc(x.o.chuban)}</span>・${esc(linesShort(x.o, 40))}${x.o.orderedBy ? `（${esc(x.o.orderedBy)}）` : ""}`;
+    // えらぶ所（「どの注文ですか？」と「アプリの注文だった」）：注文に「金額まだ」の注文を並べる。同じ注番を上に
+    const free = v => { const taken = new Set([...plan.slipFor.keys(), ...plan.withFor.keys()]); (bulk.choose[v.key] || []).forEach(k => taken.delete(k)); return u.bare.filter(x => !taken.has(x.key)).sort((x, y) => (v.chubans.includes(x.o.chuban) ? 0 : 1) - (v.chubans.includes(y.o.chuban) ? 0 : 1) || (x.o.orderedAt || 0) - (y.o.orderedAt || 0)); };
+    const pickBox = (v, cands, outBtn) => `
+      <div class="b-ask">
+        <p class="b-top">請求書の ${esc(vline(v))}　<b>${yen(v.amount)}円</b></p>
+        ${vtext(v) ? `<p class="b-items">${esc(vtext(v))}</p>` : ""}
+        ${cands.length ? cands.map(x => `<label class="with-row"><input type="checkbox" data-bch="${esc(v.key)}" value="${esc(x.key)}"${(bulk.choose[v.key] || []).includes(x.key) ? " checked" : ""}><span>${oline(x)}</span></label>`).join("")
+          : '<p class="hint">「金額まだ」の注文がありません。</p>'}
+        ${(bulk.choose[v.key] || []).length ? `<p class="b-ok">えらびました。下の「「金額まだ」の注文に、請求書の金額を入れる」に入れています。</p>` : ""}
+        <p class="hint">この伝票に2つの注文の品物が入っていたら、2つともチェックしてください（先に注文したほうに金額を入れて、もう1つは「まとめて入っている」にします）。</p>
+        <div class="row">${outBtn}</div>
+      </div>`;
+    // えらぶ箱は、えらんだあとも出しておく（2つめの注文もチェックできるように）。「アプリの注文だった」を押した伝票も、ここに出す
+    const asks = (a.res.ask || []).filter(q => !bulk.askOut.has(q.v.key));
+    const mans = a.res.notInApp.filter(v => bulk.manual.has(v.key));
+    const askRows = [...asks.map(q => pickBox(q.v, (ks => free(q.v).filter(x => ks.has(x.key)))(new Set(q.cands.map(x => x.key))), `<button type="button" class="btn" data-bout="${esc(q.v.key)}">どれでもない（入れなくてよい分にする）</button>`)),
+      ...mans.map(v => pickBox(v, free(v), `<button type="button" class="linkbtn muted" data-bmanx="${esc(v.key)}">やめる（入れなくてよい分にもどす）</button>`))].join("");
+    const outRows = plan.out.filter(v => !bulk.manual.has(v.key)).map(v => `<div class="brow b-none b-out"><span class="b-top">${esc(vline(v))}　<span class="tag">${esc(outWhy(v))}</span>
+          ${vtext(v) ? `<span class="b-items">${esc(vtext(v))}</span>` : ""}
+          ${bulk.askOut.has(v.key) ? `<button type="button" class="linkbtn" data-bback="${esc(v.key)}">えらびなおす</button>` : u.bare.length ? `<button type="button" class="linkbtn" data-bman="${esc(v.key)}">アプリの注文だった（注文をえらぶ）</button>` : ""}</span>
+          <span class="money">${yen(v.amount)}円</span></div>`).join("");
+    const unch = v => ` <button type="button" class="linkbtn" data-bunch="${esc(v.key)}">えらぶのをやめる</button>`;
+    const chosenRows = [...plan.slipFor.entries()].filter(([k]) => !add.some(p => p.x.key === k)).map(([k, v]) => row(byKey.get(k), `<span class="b-ok">請求書の ${esc(vline(v))}（${yen(v.amount)}円）を、この注文の納品書として入れます</span>${unch(v)}`));
+    const chosenWith = [...plan.withFor.entries()].filter(([, w]) => w.main).map(([k, w]) => row(byKey.get(k), `<span class="b-cov">${esc(oline(byKey.get(w.main)).replace(/<[^>]+>/g, ""))} の納品書に、まとめて入れます（0円）</span>${unch(plan.slipFor.get(w.main))}`));
     return `
       <div class="bai-sum ${inv.isInvoice && chk.ok ? "ok" : "bad"}">
         <p class="bai-head">請求書：${esc(head || "（会社・締め日が読めませんでした）")}</p>
@@ -1893,17 +1966,26 @@ export function startOfficeApp(main, me) {
       </div>
       ${nTot ? `<div class="bai-what">
         ${already ? `<p class="okmsg">この請求書${mTxt ? `（${mTxt.replace("・", "")}）` : ""}の、アプリにある納品書（${a.res.billed.length}枚・${yen(billedAmt)}円）は、もう請求ずみです。チェックするものはありません。</p>` : ""}
-        <p class="lab">この請求書の納品書 ${nTot}枚</p><ul>${lines.map(s => `<li>${s}</li>`).join("")}</ul>
-        ${a.res.notInApp.length && !already && ok.length + diff.length ? `<p class="hint">アプリに納品書がない分は、チェックしなくてよいです。アプリにある納品書だけを請求ずみにします。</p>` : ""}
+        <p class="lab">この請求書の伝票 ${nTot}枚</p><ul>${lines.map(s => `<li>${s}</li>`).join("")}</ul>
+        ${tally}
+        ${plan.out.length && !already && ok.length + diff.length ? `<p class="hint">入れなくてよい分（灰色）は、チェックしなくてよいです。アプリで注文した物だけを請求ずみにします。</p>` : ""}
       </div>` : ""}
-      ${sec("合う", ok.length, ok.map(p => row(cur(p), `<span class="b-ok">請求書と合う（${yen(p.v.amount)}円）</span>`)).join(""), chk.ok ? "請求書の番号と金額が、アプリの納品書と合いました。はじめからチェックが入っています。" : "")}
-      ${sec("金額がちがう", diff.length, diff.map(p => row(cur(p), `<span class="b-why2">請求書 ${yen(p.v.amount)}円・納品書 ${yen(cur(p).s ? cur(p).s.amount : cur(p).o.nouhin)}円</span>`)).join(""), diff.length ? "チェックすると、請求書の金額で請求ずみにします。" : "")}
+      ${asks.length + mans.length ? sec("どの注文ですか？", asks.length + mans.length, askRows, plan.pending.length ? "注番と品名が合う「金額まだ」の注文が2つ以上あります。この伝票の注文をえらんでください。" : "", "枚") : ""}
+      ${sec("合う", ok.length, ok.map(p => row(cur(p), `<span class="b-ok">請求書と合う（${yen(p.v.amount)}円）${p.v.split ? `・請求書の No.${esc(p.v.no)} ${yen(p.v.whole)}円を、アプリで${p.v.split}つの注文に分けて入れています` : ""}</span>`)).join(""), chk.ok ? "請求書の番号と金額が、アプリの納品書と合いました。はじめからチェックが入っています。" : "", split ? "件" : "枚")}
+      ${sec("金額がちがう", diff.length, diff.map(p => row(cur(p), `<span class="b-why2">請求書 ${yen(p.v.amount)}円・納品書 ${yen(cur(p).s ? cur(p).s.amount : cur(p).o.nouhin)}円${p.v.split ? `（請求書の No.${esc(p.v.no)} ${yen(p.v.whole)}円を、アプリで${p.v.split}つの注文に分けて入れています。ちがいをこの1枚にのせました）` : ""}</span>`)).join(""), diff.length ? "チェックすると、請求書の金額で請求ずみにします。" : "")}
+      ${cover.length ? sec("ほかの注文の納品書に、まとめて入っている（0円）", cover.length, cover.map(c => row(cur(c), `<span class="b-cov">No.${esc(c.by.s.no || "")}（${esc(md(c.by.s.date))}・${esc(c.by.o.chuban)} ${esc(linesShort(c.by.o, 24))} の注文の納品書）に入っています：「${esc(c.rows.join("／"))}」。この注文は0円で、いっしょに請求ずみにします</span>`)).join(""),
+        "納品書の金額は、もうアプリに入っています。この注文に金額を入れると二重になるので、0円にします。", "件") : ""}
+      ${add.length || chosenRows.length ? sec("「金額まだ」の注文に、請求書の金額を入れる", add.length + chosenRows.length, [...add.map(p => row(cur(p), `<span class="b-ok">請求書の ${esc(vline(p.v))}（${yen(p.v.amount)}円）${vtext(p.v) ? `「${esc(vtext(p.v))}」` : ""}を、この注文の納品書として入れます（注番と品名が合いました）</span>`)), ...chosenRows].join(""),
+        "納品書がアプリに入っていない注文です。チェックすると、請求書の伝票番号・日付・金額・品物の行を、この注文の納品書として入れて、請求ずみにします。", "件") : ""}
+      ${chosenWith.length ? sec("えらんだ注文の納品書に、まとめて入れる（0円）", chosenWith.length, chosenWith.join(""), "", "件") : ""}
       ${sec("請求書にない", none.length, none.map(x => row(x, '<span class="b-why2 mu">請求書にありません（来月の分かもしれません）</span>')).join(""))}
       ${(a.res.billed || []).length ? sec("もう請求ずみ", a.res.billed.length, a.res.billed.map(p => `<div class="brow b-none"><span class="b-top">${esc(vline(p.v))}${p.v.chubans.includes(p.x.o.chuban) ? "" : `・<span class="chuban">${esc(p.x.o.chuban)}</span>`}　請求ずみ${p.x.o.billedAt ? `（${esc(md(p.x.o.billedAt))}）` : ""}</span><span class="money">${yen(p.v.amount)}円</span></div>`).join(""),
         "前に「請求が来た」や「まとめて請求」で、もう請求ずみにした納品書です。チェックには出しません。") : ""}
-      ${sec("アプリにない", a.res.notInApp.length, a.res.notInApp.map(v => `<div class="brow b-none"><span class="b-top">${esc(vline(v))}</span><span class="money">${yen(v.amount)}円</span></div>`).join(""),
-        a.res.notInApp.length ? "請求書にあるのに、アプリの請求まだの納品書に見つかりません。取りこみがまだの納品書か、アプリを通さない注文かもしれません。" : "")}`;
+      ${sec("入れなくてよい分（アプリで注文していない物）", plan.out.filter(v => !bulk.manual.has(v.key)).length, outRows,
+        plan.out.length ? "ガス・修理・お店で買った物など、アプリで注文していない伝票です。アプリには入れなくてよいので、チェックはありません。アプリの注文だったときは「アプリの注文だった」を押して、注文をえらんでください。" : "")}`;
   }
+  /** 読んだ請求書の伝票（番号ごと。分けて入れた納品書は1枚と数える） */
+  const invSlips = a => { const ks = new Set(); [...a.res.ok, ...a.res.diff, ...(a.res.billed || [])].forEach(p => ks.add(p.v.key)); [...(a.res.add || []), ...(a.res.ask || [])].forEach(p => ks.add(p.v.key)); a.res.notInApp.forEach(v => ks.add(v.key)); return [...ks]; };
   /** その材料屋の、もう請求ずみの納品書（注文が請求ずみ＝「請求が来た」・まとめて請求、と、納品書ごとに請求ずみ）。形は unbilledOf と同じ */
   function billedOf(sid) {
     const slips = [], bare = [];
@@ -1928,18 +2010,21 @@ export function startOfficeApp(main, me) {
     const invMonth = close ? billMonth(close, u0.d) : "";
     if (invMonth && ms.some(g => g.month === invMonth)) bulk.month = invMonth;
     bulkPickMonth();
-    const u = unbilledOf(bulk.sup);
-    const res = matchInvoice(invoiceSlips(inv.rows), u.slips, u.bare, invMonth || bulk.month);
+    const u = unbilledOf(bulk.sup), b = billedOf(bulk.sup);
+    const res = matchInvoice(invoiceSlips(inv.rows), u.slips, u.bare, invMonth || bulk.month, { billed: b.slips });
     // アプリの「請求まだ」に見つからない納品書のうち、前に請求ずみにしたもの（「請求が来た」・まとめて請求）は「もう請求ずみ」に分ける（11/20 持ち主）
-    const b = billedOf(bulk.sup), again = matchInvoice(res.notInApp, b.slips, b.bare, "");
+    // 12/21：請求ずみの注文とは、番号だけで合わせる（金額まだの注文は、もうない）
+    const again = matchInvoice(res.notInApp, b.slips, [], "");
     res.billed = [...again.ok, ...again.diff]; res.notInApp = again.notInApp;
     // アプリを使う前の分（12/2）：この材料屋の、アプリでいちばん古い注文の日より前の日付の納品書
     const t0 = Math.min(...(st.orders || []).filter(o => o.supplier === bulk.sup && o.orderedAt).map(o => o.orderedAt));
     const first = Number.isFinite(t0) ? (d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`)(new Date(t0)) : "";
     res.pre = res.notInApp.filter(v => first && v.date && v.date < first);
-    bulk.pick = {};
+    bulk.pick = {}; bulk.choose = {}; bulk.askOut = new Set(); bulk.manual = new Set();
     for (const p of [...res.ok, ...res.diff]) { if (p.x.s && p.x.month !== bulk.month) bulk.extra.add(p.x.key); bulk.amt[p.x.key] = yen(p.v.amount); }
-    if (inv.isInvoice && chk.ok) for (const p of res.ok) bulk.pick[p.x.key] = true;
+    for (const p of res.add) bulk.amt[p.x.key] = yen(p.v.amount);   // 金額まだの注文に、請求書の金額を入れる（12/21）
+    for (const c of res.cover) bulk.amt[c.x.key] = "0";   // ほかの注文の納品書にまとめて入っている（12/21）
+    if (inv.isInvoice && chk.ok) for (const p of [...res.ok, ...res.add, ...res.cover]) bulk.pick[p.x.key] = true;
     if (chk.kaiage != null) { bulk.totalManual = true; bulk.total = yen(chk.kaiage); }
     if (inv.invoiceNo) bulk.no = String(inv.invoiceNo).slice(0, 40);
     if (close) bulk.date = close;
@@ -1951,14 +2036,15 @@ export function startOfficeApp(main, me) {
   }
   /** AI で読んだ請求書の、アプリの外の分（12/2）：アプリに納品書がない分と、もう請求ずみの分の金額（請求書の合計とのちがいが、これと同じなら止めない） */
   /** もう請求ずみの請求書か（12/3）：アプリにある納品書が全部「もう請求ずみ」で、チェックするもの（合う・金額がちがう）がない */
-  const invAlready = a => !!a && !a.res.ok.length && !a.res.diff.length && (a.res.billed || []).length > 0;
-  const invOutside = a => !a ? 0 : Math.round(a.res.notInApp.reduce((t, v) => t + (Number(v.amount) || 0), 0) + (a.res.billed || []).reduce((t, p) => t + (Number(p.v.amount) || 0), 0));
+  const invAlready = a => !!a && !a.res.ok.length && !a.res.diff.length && !(a.res.add || []).length && !(a.res.ask || []).length && !(a.res.cover || []).length && (a.res.billed || []).length > 0;
+  // 12/21：入れなくてよい分は、えらんだあとの形（invPlan の out。「どの注文ですか？」で「どれでもない」にした伝票も入る）
+  const invOutside = a => !a ? 0 : Math.round(invPlan(a).out.reduce((t, v) => t + (Number(v.amount) || 0), 0) + (a.res.billed || []).reduce((t, p) => t + (Number(p.v.amount) || 0), 0));
   /** 請求の記録に残す、AI で読んだまとめ（12/2 カ） */
   function invAiRecord(a) {
     if (!a) return null;
     const sumOf = l => Math.round(l.reduce((t, v) => t + (Number(v.amount) || 0), 0));
     const x = { sum: a.chk.sum, ok: !!(a.inv.isInvoice && a.chk.ok), pages: a.pages, okN: a.res.ok.length, diffN: a.res.diff.length, billedN: (a.res.billed || []).length,
-      outN: a.res.notInApp.length, outAmt: sumOf(a.res.notInApp), preN: (a.res.pre || []).length };
+      outN: invPlan(a).out.length, outAmt: sumOf(invPlan(a).out), preN: (a.res.pre || []).length };   // 入れなくてよい分（12/21：えらんだあとの形）
     if (a.chk.kaiage != null) x.kaiage = a.chk.kaiage;
     if (a.close) x.close = a.close;
     return x;
@@ -1984,7 +2070,10 @@ export function startOfficeApp(main, me) {
     const u = bulk.sup ? unbilledOf(bulk.sup) : null, ms = u ? monthsOf(u) : [];
     const rows = u ? u.slips.filter(x => x.month === bulk.month || bulk.extra.has(x.key)) : [];
     // AI で読んだときは、請求書と合わせた納品書がない注文は「合う」「金額がちがう」の所に出すので、ここには出さない（11/20）
-    const aiKeys = bulk.ai ? new Set([...bulk.ai.res.ok, ...bulk.ai.res.diff].map(p => p.x.key)) : null;
+    // 12/21：まとめて入っている・請求書の金額を入れる・えらんだ注文も
+    const plan = bulk.ai ? invPlan(bulk.ai) : null;
+    const pendKeys = bulk.ai ? (bulk.ai.res.ask || []).filter(q => plan.pending.includes(q.v)).flatMap(q => q.cands.map(x => x.key)) : [];   // まだえらんでいない「どの注文ですか？」の候補
+    const aiKeys = bulk.ai ? new Set([...bulk.ai.res.ok, ...bulk.ai.res.diff, ...(bulk.ai.res.cover || [])].map(p => p.x.key).concat([...plan.slipFor.keys(), ...plan.withFor.keys(), ...pendKeys])) : null;
     const bare = u ? u.bare.filter(x => !aiKeys || !aiKeys.has(x.key)) : [];
     const items = s => Object.values(s.rows || {}).map(r => r.spec).filter(Boolean).join("／");
     const other = x => { const os = u.slips.filter(y => y.o.id === x.o.id && y.month !== x.month).map(y => `${Number(y.month.slice(5))}月分`); return os.length ? `（この注文の ${[...new Set(os)].join("・")} の納品書は、べつ）` : ""; };
@@ -2024,8 +2113,8 @@ export function startOfficeApp(main, me) {
           <div class="block">
             ${bulk.ai ? invResultHTML(u, row) : `<h3>${bulk.month ? esc(monthName(ms.find(g => g.month === bulk.month) || { month: bulk.month, ...billPeriod(bulk.month, u.d) })) + "の納品書" : "納品書"}（${rows.length}枚）</h3>
             <div class="brows">${rows.map(x => row(x)).join("")}</div>`}
-            ${bare.length && !invAlready(bulk.ai) ? `<h4 class="b-sub">納品書がない注文（${bare.length}件）</h4>
-              <p class="hint">納品書の金額が入っていない注文です。この請求書に入っていれば、金額を入れてチェックしてください。</p>
+            ${bare.length && !invAlready(bulk.ai) ? `<h4 class="b-sub">${bulk.ai ? "この請求書に見つからなかった「金額まだ」の注文" : "納品書がない注文"}（${bare.length}件）</h4>
+              <p class="hint">${bulk.ai ? "この請求書に、注番と品名が合う伝票がありませんでした。来月の請求書に入るかもしれないので、そのままでよいです。この請求書に入っていたときだけ、金額を入れてチェックしてください。" : "納品書の金額が入っていない注文です。この請求書に入っていれば、金額を入れてチェックしてください。"}</p>
               <div class="brows">${bare.map(x => row(x)).join("")}</div>` : ""}
             ${invAlready(bulk.ai) ? "" : `<p class="ptotal"><span id="bCount"></span><span class="money" id="bSum"></span><span>円</span></p>
             <p class="hint">金額のはじめは、納品書の金額です。請求書とちがう納品書は、直してください。</p>`}
@@ -2049,7 +2138,7 @@ export function startOfficeApp(main, me) {
   /** えらんだ件数・合計・請求書とのちがいと手がかり・金額でさがす */
   function bulkCalc(w) {
     if (!w.querySelector("#bSum") || !bulk.sup) return;
-    const u = unbilledOf(bulk.sup), all = [...u.slips, ...u.bare], amtOf = x => toPrice(bulk.amt[x.key]);
+    const u = unbilledOf(bulk.sup), all = [...u.slips, ...u.bare], amtOf = x => toSigned(bulk.amt[x.key]);   // 返品の納品書はマイナス（12/21 菅機械 No.036942 −610円）
     const picked = all.filter(x => bulk.pick[x.key]);
     const sum = picked.reduce((s, x) => s + (amtOf(x) || 0), 0);
     w.querySelector("#bCount").textContent = `えらんだ ${picked.length}件の合計`;
@@ -2066,9 +2155,12 @@ export function startOfficeApp(main, me) {
     // イ（12/2）：AI で読んだ請求書で、ちがいが「アプリに納品書がない分（＋もう請求ずみの分）」と同じなら、まちがいではないので止めない
     const outOk = !!bulk.ai && picked.length > 0 && gap > 0 && gap === invOutside(bulk.ai);
     bulk.outOk = outOk;
-    if (outOk) {
+    const pend = bulk.ai ? invPlan(bulk.ai).pending : [];
+    if (pend.length) {   // 12/21：「どの注文ですか？」がまだ
+      diff.innerHTML = `<p>上の「どの注文ですか？」で、注文をえらんでください（${pend.length}枚・${yen(pend.reduce((t, v) => t + (Number(v.amount) || 0), 0))}円）。アプリの注文でなければ「どれでもない」を押してください。</p>`;
+    } else if (outOk) {
       const bN = (bulk.ai.res.billed || []).length;
-      diff.innerHTML = `<p class="b-outok">請求書の合計とのちがい ${yen(gap)}円 は、この請求書の「アプリに納品書がない」分${bN ? "と「もう請求ずみ」の分" : ""}の合計と同じです。このまま、えらんだ納品書を請求ずみにできます。</p>`;
+      diff.innerHTML = `<p class="b-outok">請求書の合計とのちがい ${yen(gap)}円 は、この請求書の「入れなくてよい分」${bN ? "と「もう請求ずみ」の分" : ""}の合計と同じです。このまま、えらんだ納品書を請求ずみにできます。</p>`;
     } else if (gap) {
       const g = Math.abs(gap), notes = [];
       if (gap < 0) {   // 請求書のほうが少ない：えらんだ中に、請求書にない納品書があるかも
@@ -2087,7 +2179,7 @@ export function startOfficeApp(main, me) {
       const awayBtns = gap > 0 ? u.slips.filter(x => x.month !== bulk.month && !bulk.extra.has(x.key) && same(x, g)) : [];
       diff.innerHTML = notes.map(s => `<p>${esc(s)}</p>`).join("") + awayBtns.map(x => `<p class="b-away">${esc(`${mName(x.month)} ${md(x.s.date)} No.${x.s.no || "（番号なし）"} ${x.o.chuban}（${yen(x.s.amount)}円）`)} <button type="button" class="btn" data-badd="${esc(x.key)}">この請求書に入れる</button></p>`).join("");
     }
-    diff.hidden = !gap;
+    diff.hidden = !gap && !pend.length;
     // 金額でさがす：この画面の納品書に色・ほかの月は字で
     const f = toPrice(bulk.find), found = w.querySelector("#bFound");
     if (f != null) {
@@ -2099,7 +2191,7 @@ export function startOfficeApp(main, me) {
     } else found.hidden = true;
     const go = w.querySelector("#bGo");
     go.textContent = bulk.armed ? "ちがいのまま請求ずみにする（もう一度押す）" : outOk ? `アプリにある ${picked.length}件を請求ずみにする` : `えらんだ ${picked.length}件を請求ずみにする`;
-    go.disabled = !picked.length;
+    go.disabled = !picked.length || pend.length > 0;   // 「どの注文ですか？」をえらぶまで押せない（12/21）
   }
 
   function openBulk(keepScroll = false) {
@@ -2119,6 +2211,11 @@ export function startOfficeApp(main, me) {
           bulk.done = ""; bulk.ai = null; bulk.aiErr = ""; bulk.after = null;   // 材料屋・月を変えたら、AI で読んだ結果はけす（11/20）
           bulkPickMonth();
           openBulk(true);
+        } else if (e.target.dataset.bch && bulk.ai) {   // 請求書の伝票の注文をえらぶ（12/21）
+          const before = invPlan(bulk.ai), vk = e.target.dataset.bch, cur = new Set(bulk.choose[vk] || []);
+          if (e.target.checked) cur.add(e.target.value); else cur.delete(e.target.value);
+          bulk.choose[vk] = [...cur];
+          invSync(before); bulk.armed = false; openBulk(true);
         } else if (e.target.dataset.bpick) {
           bulk.pick[e.target.dataset.bpick] = e.target.checked;
           bulk.armed = false;
@@ -2146,6 +2243,17 @@ export function startOfficeApp(main, me) {
           bulk.ai.res.ok.filter(p => keys.has(p.x.key)).forEach(p => { bulk.pick[p.x.key] = true; });
           bulk.armed = false; openBulk(true); return;
         }
+        // 請求書の伝票の注文をえらぶ（12/21）：どれでもない・えらびなおす・アプリの注文だった・やめる・えらぶのをやめる
+        const bo = e.target.closest("[data-bout],[data-bback],[data-bman],[data-bmanx],[data-bunch]");
+        if (bo && bulk.ai) {
+          const before = invPlan(bulk.ai), d = bo.dataset;
+          if (d.bout) { bulk.askOut.add(d.bout); delete bulk.choose[d.bout]; }
+          if (d.bback) bulk.askOut.delete(d.bback);
+          if (d.bman) bulk.manual.add(d.bman);
+          if (d.bmanx) { bulk.manual.delete(d.bmanx); delete bulk.choose[d.bmanx]; }
+          if (d.bunch) delete bulk.choose[d.bunch];
+          invSync(before); bulk.armed = false; openBulk(true); return;
+        }
         if (e.target.id === "bInvBtn") { w.querySelector("#bInvFile").click(); return; }
         if (e.target.id === "bInvClear") { bulk.ai = null; bulk.aiErr = ""; bulkPickMonth(); openBulk(true); return; }
         if (e.target.id === "bGo") bulkGo(w, e.target).catch(ex => { w.querySelector("#bErr").textContent = errorText(ex); e.target.disabled = false; bulkCalc(w); });
@@ -2156,14 +2264,33 @@ export function startOfficeApp(main, me) {
   async function bulkGo(w, btn) {
     const err = w.querySelector("#bErr");
     const u = unbilledOf(bulk.sup), sup = { id: bulk.sup, name: supName(bulk.sup) };
-    const picks = [];
+    const picks = [], plan = bulk.ai ? invPlan(bulk.ai) : null;
+    const byKey = new Map([...u.slips, ...u.bare].map(x => [x.key, x]));
+    let nNew = 0, nWith = 0;
     for (const x of [...u.slips, ...u.bare]) {
       if (!bulk.pick[x.key]) continue;
-      const a = toPrice(bulk.amt[x.key]);
+      const a = toSigned(bulk.amt[x.key]);   // 返品の納品書はマイナス（12/21）
       if (a == null) { err.textContent = `${x.o.chuban}${x.s ? ` No.${x.s.no || ""}` : ""} の金額を入れてください（入れないなら、チェックを外してください）`; return; }
-      picks.push({ o: x.o, sid: x.sid || null, amount: Math.round(a) });
+      const p = { o: x.o, sid: x.sid || null, amount: Math.round(a) };
+      // 12/21：請求書の伝票を、この注文の納品書として入れる・ほかの注文の納品書にまとめて入っている（0円）
+      const v = plan && !x.s && plan.slipFor.get(x.key), wf = plan && !x.s && plan.withFor.get(x.key);
+      if (v && p.amount !== 0) {
+        p.slip = { no: v.no || "", date: v.date || "", rows: (v.items || []).map(it => ({ spec: it.text, amount: it.amount, qty: it.qty, unit: it.unit, price: it.price })) };
+        nNew++;
+      } else if (wf && p.amount === 0) {
+        const hk = wf.main || `${wf.oid}/${wf.sid}`, h = byKey.get(hk);
+        if (h && !bulk.pick[hk]) { err.textContent = `${x.o.chuban}（${linesShort(x.o, 20)}）は、${h.s ? `No.${h.s.no || ""}（${h.o.chuban}）の納品書` : `${h.o.chuban}（${linesShort(h.o, 20)}）の注文`}にまとめて入っています。そちらにもチェックを入れてください（入れないなら、この注文のチェックも外してください）`; return; }
+        if (wf.main) { if (!h) continue; p.with = { oid: h.o.id, sid: null, at: h.o.orderedAt || 0, no: (plan.slipFor.get(hk) || {}).no || "", chuban: h.o.chuban, what: linesShort(h.o, 30) }; }
+        else { const ho = (st.orders || []).find(o => o.id === wf.oid) || {}, hs = ((ho.slips || {})[wf.sid]) || {}; p.with = { oid: wf.oid, sid: wf.sid, at: wf.at, no: hs.no || "", chuban: ho.chuban || "", what: linesShort(ho, 30) }; }
+        nWith++;
+      }
+      picks.push(p);
     }
     if (!picks.length) { err.textContent = "請求ずみにする納品書をえらんでください"; return; }
+    if (plan && plan.pending.length) { err.textContent = "上の「どの注文ですか？」で、注文をえらんでください（アプリの注文でなければ「どれでもない」）"; return; }
+    // 1つの注文の分がマイナス（返品の納品書だけ）だと、請求の記録に入れられない（12/21）
+    const neg = [...new Set(picks.map(p => p.o))].find(o => picks.filter(p => p.o === o).reduce((t, p) => t + p.amount, 0) < 0);
+    if (neg) { err.textContent = `${neg.chuban}（${linesShort(neg, 20)}）の分の合計がマイナスです（返品の納品書だけ）。この注文のチェックを外して、あとで注文の画面から入れてください`; return; }
     // えらんだ納品書にまとめて入っている、ほかの注文（11/25）も、0円でいっしょに請求ずみにする（件数・合計には入れない）
     const main = picks.length;
     for (const p of picks.slice()) if (p.sid) coveredBy(st.orders, p.o.id, p.sid).filter(c => c.status === "arrived").forEach(c => picks.push({ o: c, sid: null, amount: 0 }));
@@ -2178,11 +2305,12 @@ export function startOfficeApp(main, me) {
     // 請求書の月：AI で読んだときは請求書の締め日の月（12/2：いま「請求まだ」がない月の請求書もあるので）
     const month = (bulk.ai && bulk.ai.invMonth) || bulk.month;
     const per = month ? billPeriod(month, u.d) : {};
-    const aiRec = invAiRecord(bulk.ai), out = bulk.ai ? { n: bulk.ai.res.notInApp.length, amt: Math.round(bulk.ai.res.notInApp.reduce((t, v) => t + (Number(v.amount) || 0), 0)), pre: (bulk.ai.res.pre || []).length, first: bulk.ai.first } : null;
+    const aiRec = invAiRecord(bulk.ai), out = plan ? { n: plan.out.length, amt: Math.round(plan.out.reduce((t, v) => t + (Number(v.amount) || 0), 0)), pre: (bulk.ai.res.pre || []).length, first: bulk.ai.first } : null;
     await billSlips(sup, picks, { no: w.querySelector("#bNo").value.trim(), date: w.querySelector("#bDate").value || ymd(0), total: Math.round(total), month, from: per.from, to: per.to, ai: aiRec }, me);
     // エ（12/2）：したことを大きく出したままにする。のこり（アプリにない分）も書く。つぎの月には、自動でうつらない（全部にチェックが入って、まだ残っているように見えた）
     bulk.done = `${sup.name}${month ? ` の ${Number(month.slice(5))}月分` : ""}：${main}件を請求ずみにしました（合計 ${yen(sum)}円）${picks.length > main ? `。まとめて入っていた注文 ${picks.length - main}件も、いっしょに請求ずみにしました` : ""}` +
-      (out && out.n ? `。この請求書の、のこり ${out.n}枚（${yen(out.amt)}円）は、アプリに納品書がない分です${out.pre === out.n && out.first ? `（${md(out.first)} にアプリを使いはじめる前の分）` : ""}` : "");
+      (nNew ? `。「金額まだ」の注文 ${nNew}件に、請求書の伝票を納品書として入れました` : "") + (nWith ? `。ほかの注文の納品書にまとめて入っていた注文 ${nWith}件は、0円にしました` : "") +
+      (out && out.n ? `。この請求書の、のこり ${out.n}枚（${yen(out.amt)}円）は、入れなくてよい分（アプリで注文していない物）です${out.pre === out.n && out.first ? `（${md(out.first)} にアプリを使いはじめる前の分）` : ""}` : "");
     bulk.month = ""; bulk.no = ""; bulk.date = ""; bulk.ai = null;
     bulkPickMonth();
     bulk.pick = {};   // つぎの月の納品書は、「つぎの月を見る」を押すまでチェックしない
