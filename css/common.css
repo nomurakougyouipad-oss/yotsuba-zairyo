@@ -959,6 +959,7 @@ ul.plain{margin:0;padding-left:1.2em}
 .mtr-qty small{font-family:var(--f-ja);font-size:12px;margin-left:2px;color:var(--muted)}
 .mtr .tag{align-self:flex-start;margin:0}
 .mtr-src{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.mtr-src mark{background:color-mix(in srgb,var(--amber-btn) 32%,transparent);color:var(--fg);font-weight:800;border-radius:3px;padding:0 2px}   /* LINE とちがう言葉（12/21） */
 .mtr-ask{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:var(--amber)}
 .mtr-oth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mtr-oth .inp{flex:1 1 180px;min-width:0;max-width:280px}

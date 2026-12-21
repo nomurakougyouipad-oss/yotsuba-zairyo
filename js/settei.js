@@ -929,7 +929,9 @@ function memoAnswer(m, cat) {
   if (m.free) return "一覧にない品物（文のまま）";
   const it = cat && cat.item.get(m.key);
   const extra = (m.vals || {})["書いたまま"] || "";   // どの行にも入らない言葉（品名のおわりに残す。line-match.js。11/9）
-  return it ? `${buildSpec(it, m.vals || {}) || it.name}${extra ? " " + extra : ""}` : `品物一覧にない品物（${m.key}）`;
+  // LINE とちがっても聞かないしるし（line-match.js。12/21）：「種類」「メッキなし」
+  const ok = String((m.vals || {})["LINEとちがう"] || "").split(/\s+/).filter(Boolean).map(w => (w === "種類" ? "品物の種類" : w === "メッキなし" ? "メッキを入れない" : w));
+  return it ? `${buildSpec(it, m.vals || {}) || it.name}${extra ? " " + extra : ""}${ok.length ? `（LINE とちがうが、${ok.join("・")}はこのまま）` : ""}` : `品物一覧にない品物（${m.key}）`;
 }
 
 function memoHTML() {
