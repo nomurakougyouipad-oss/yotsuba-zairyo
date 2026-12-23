@@ -25,6 +25,7 @@
 //   （縞板が鋼板）になって、止まらずに入った（覚えた当て方にも鋼板で入った）。品物の種類の言葉（CPL・縞板・平鋼・丸棒 など）と、
 //   メッキの言葉（亜鉛メッキ・ドブ・ユニクロ など）が、LINE のその行とちがえばオレンジで止めて聞く。AI がどの行にも入らない言葉（extra）に
 //   入れた言葉が、その行の LINE（と上の見出しの行）にないときは、品名に入れずに聞く（ほかの行の言葉が入らないように。checkRow）
+// - 12/23（野村さん）：AI の数が、LINE の行に書いてある数とちがえば、オレンジで止めて聞く（前は「×2本」を AI が1本と答えると、そのまま1本で入った。checkQty）
 import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, call } from "./firebase.js";
 import { esc } from "./common.js";
@@ -344,8 +345,8 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
      2. AI がどの行にも入らない言葉（extra）に入れた言葉が、その行の LINE（と上の見出しの行）になければ、品名に入れずに聞く
      3. メッキの言葉が LINE にあるのに品名にない（足す・なくてよい）。AI の値（材質のユニクロ など）が、LINE にないメッキなら聞く
      「〜のまま」「なくてよい」は、覚えた当て方の vals の「LINEとちがう」にしるしをつけて、次から同じ書き方は聞かない */
-  const KIND = "@種類", EXW = "@言葉", PADD = "@メッキ";
-  const SPECIAL = new Set([KIND, EXW, PADD]);
+  const KIND = "@種類", EXW = "@言葉", PADD = "@メッキ", QTYD = "@数";   // @数＝AI の数が LINE の行の数とちがう（12/23）
+  const SPECIAL = new Set([KIND, EXW, PADD, QTYD]);
   /** 品物の種類の言葉（くらべる形 fold にしてから見る。CPL の中の PL は鋼板にしない。L-5×40・C-100 のような記号も） */
   const KINDS = [
     ["kouzai:shima", /CPL|縞鋼板|縞板|縞|シマ鋼板|シマ板|シマPL|チェッカープレート|チェッカー/],
@@ -416,6 +417,15 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     line.forEach(p => { if (!name.some(q => famOk(p.fam, q.fam)) && !miss.some(m => m.fam === p.fam)) miss.push(p); });
     return miss;
   };
+  /** AI の数が、LINE の行（数のある、いちばん下の行）の数とちがえば聞く（12/23）。えらぶまでは LINE の数にしておく。
+   *  LINE の数が読めない行は、くらべるものがないので見ない。覚えた当て方・文のままの行は LINE の数なので、ちがわない */
+  function checkQty(r) {
+    const j = r.lines.slice().sort((a, b) => b - a).find(i => match.parts[i].qty != null), p = match.parts[j];
+    if (!p || r.qty == null || r.qty === p.qty) return;
+    r.qtyAsk = { line: { qty: p.qty, unit: p.unit }, ai: { qty: r.qty, unit: rowUnit(r) } };
+    Object.assign(r, r.qtyAsk.line);
+    r.ask.push(QTYD);
+  }
   function checkRow(r) {
     if (r.wc || !r.key || !ITEM.get(r.key)) return;
     r.wc = true;
@@ -478,6 +488,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     const nr = mkRow(r.lines, key, { ...vals, ...(r.marks.size ? { [OKS]: [...r.marks].join(" ") } : {}) }, guess, r.qty, r.unit, r.how, extra);
     nr.kindOk = true;
     nr.kindFrom = r.key;
+    if (r.ask.includes(QTYD)) { nr.qtyAsk = r.qtyAsk; nr.ask.push(QTYD); }   // 数も聞いていれば、種類をえらんだあとで聞く（12/23）
     checkRow(nr);
     return nr;
   }
@@ -542,7 +553,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       // AI がどこにも入れなかった行は、文のままの品物にする
       todo.filter(i => !covered.has(i)).forEach(i => match.rows.push(mkRow(linesOf(i), null, {}, [], parts[i].qty, parts[i].unit, "free")));
       mergeHeads();   // ならべて、見出しの行だけの品物を下の行の品物にまとめる（12/12）
-      match.rows.forEach(checkRow);   // LINE とちがう言葉（12/21）
+      match.rows.forEach(r => { checkQty(r); checkRow(r); });   // LINE とちがう数（12/23）・言葉（12/21）
       match.busy = false;
     } catch (ex) {
       if (my !== seq) return;
@@ -553,7 +564,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
 
   /* ---------- 表示 ---------- */
   const optsOf = r => (r.key ? ITEM.get(r.key).opts : []);
-  /** LINE とちがう言葉を聞く（12/21）：種類・品名に入れていない言葉・品名にないメッキ */
+  /** LINE とちがう言葉を聞く（12/21）：種類・品名に入れていない言葉・品名にないメッキ・数（12/23） */
   function specialHTML(r, i, k, it) {
     const who = r.how === "memo" ? "前にえらんだ品物" : "AI の当て";
     const nm = key => (ITEM.get(key) || {}).name || key;
@@ -566,6 +577,11 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     }
     if (k === EXW) return box(`「${(r.exAsk || []).join(" ")}」は、LINE のこの行に見つかりません（AI の当て）。ほかの行の言葉かもしれないので、品名に入れていません。入れますか？`,
       btn("ex:no", "入れない", "おすすめ", true) + btn("ex:yes", "品名に入れる", ""));
+    if (k === QTYD) {
+      const { line, ai } = r.qtyAsk, q = x => `${fmtQty(x.qty)}${x.unit}`;
+      return box(`LINE には「${q(line)}」と書いてありますが、AI は「${q(ai)}」と読みました。数はどちらですか？（ほかの数は「なおす」で）`,
+        btn("qty:line", q(line), "LINE のまま", true) + btn("qty:ai", q(ai), "AI の当て"));
+    }
     const p = r.plAsk || { words: [] };
     return box(`LINE には「${p.words.join("・")}」と書いてありますが、品名に入っていません。`,
       btn("pl:add", p.btn ? `${p.btn[0]}を ${p.btn[1]} にする` : "品名に足す", "おすすめ", true) + btn("pl:no", "なくてよい", "このまま"));
@@ -674,7 +690,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
       askMore(r);   // えらんだら出てくる行も聞く（PT370 にしたら厚さ。11/5）
       render();
     } else if (d.mw) {
-      // LINE とちがう言葉（12/21）：kind:キー（その品物にする）・kind:（今の品物のまま）・ex:no / ex:yes（品名に入れない／入れる）・pl:add / pl:no（メッキを足す／なくてよい）
+      // LINE とちがう言葉（12/21）：kind:キー（その品物にする）・kind:（今の品物のまま）・ex:no / ex:yes（品名に入れない／入れる）・pl:add / pl:no（メッキを足す／なくてよい）・qty:line / qty:ai（LINE の数／AI の数）
       const n = Number(d.r), r = match.rows[n], at = d.mw.indexOf(":"), what = d.mw.slice(0, at), v = d.mw.slice(at + 1);
       const drop = k => { r.ask = r.ask.filter(x => x !== k); };
       if (what === "kind" && v && ITEM.get(v)) match.rows[n] = changeKind(r, v);
@@ -683,6 +699,10 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
         if (v === "yes") r.extra = [r.extra, ...(r.exAsk || [])].filter(Boolean).join(" ");
         drop(EXW);
         delete r.exAsk;
+      } else if (what === "qty") {
+        Object.assign(r, r.qtyAsk[v]);
+        drop(QTYD);
+        delete r.qtyAsk;
       } else if (what === "pl") {
         const p = r.plAsk || { words: [] };
         if (v === "add" && p.btn) { r.vals[p.btn[0]] = p.btn[1]; askMore(r); }
