@@ -28,11 +28,23 @@ const byOrder = ([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999);
 /* ---------- 品名・数量の行を読む（試作の splitQty と同じ考え方） ---------- */
 const UNIT_RE = "本|枚|個|組|箱|缶|巻|式|セット|丁|ケ|コ|ヶ|袋|台|対|足|束|ロール|kg|L";
 const QTY_RE = new RegExp(`(?<![0-9.])([0-9]+(?:\\.[0-9]+)?)\\s*(${UNIT_RE})$`);
-/** 「キリ φ5.0　×2本」→ { spec: "キリ φ5.0", qty: 2, unit: "本" }。数が読めなければ qty: null */
+// カンマのある数（12/23）：「ボルト M16 1,500本」が 品名「ボルト M16 1」・500本 になっていた。
+//   1,000〜9,999 で、前が空白・日本語・かっこ・「 ×」のときだけ、数として読む。
+//   「M12×50,200本」（50,200本か、M12×50 の200本か）・「φ16,200本」・1万以上のように、数かサイズか分からないときは、数を入れずに聞く
+const COMMA_RE = new RegExp(`(?<![0-9.])([0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]+)?)\\s*(${UNIT_RE})$`);
+const JA_END = /[ぁ-んァ-ヴー一-龯々)\]」】:、]$/;
+const commaClear = (before, num) => {
+  if (!/^[1-9],[0-9]{3}(?:\.[0-9]+)?$/.test(num)) return false;
+  const x = before.match(/(?<![A-Za-z])[×xX*](\s*)$/);   // 数の前の × ・ x
+  if (!x) return !before || /\s$/.test(before) || JA_END.test(before);
+  const pre = before.slice(0, x.index);
+  return !pre.trim() || JA_END.test(pre.trim()) || (/\s$/.test(pre) && !x[1]);   // 「M16×55 ×1,500本」は数。「50 × 6,200枚」は分からない
+};
+/** 「キリ φ5.0　×2本」→ { spec: "キリ φ5.0", qty: 2, unit: "本" }。数が読めなければ qty: null。comma＝おわりがカンマのある数の行 */
 export function splitLine(raw) {
   const s = String(raw ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
-  const m = s.match(QTY_RE);
-  if (!m) return { spec: s, qty: null, unit: "" };
+  const c = s.match(COMMA_RE), m = c || s.match(QTY_RE);
+  if (!m || (c && !commaClear(s.slice(0, c.index), c[1]))) return { spec: s, qty: null, unit: "", ...(c ? { comma: true } : {}) };
   // 数の前の「×」「:」などはとる（英字の x は、英字のうしろでなければとる。「BOX」の X はとらない。
   //   11/6：「ｽｰﾊﾟｰｶｯﾄ（切断刃）ｘ10枚」の ｘ が、かっこのうしろなので品名に残っていた）
   // 11/6：数（数字＋単位）のすぐ前の x・×（ｘ は NFKC で x）は、前が英字でも数のしるしとしてとる（「25Ax3個」「10kx100Ax6枚」「定尺4mx2本」。
@@ -40,7 +52,7 @@ export function splitLine(raw) {
   //   数字のすぐあとの mm・cm・kg のうしろの x はとる（「キャスター 100mmx4個」「塗料 16kgx1缶」）。
   //   うしろに単位がないサイズの x（M12x50・6x50・5kx100A・3x285x495）は、数の前ではないので、もともとさわらない
   const spec = s.slice(0, m.index).replace(/(?:×|\*|(?<![A-Za-z]{2})[xX]|(?<=[0-9](?:[mMcC][mM]|[kK][gG]))[xX])\s*$/, "").replace(/(?:[\s×*:、,・]|(?<![A-Za-z])[xX])+$/, "").trim();
-  return { spec, qty: Number(m[1]), unit: m[2] };
+  return { spec, qty: Number(m[1].replace(/,/g, "")), unit: m[2], ...(c ? { comma: true } : {}) };
 }
 /** 品名・数量の行（品名の行のあとにサイズ・数だけの行がつづくときは、その行の数だけ品物に分ける。AI を使わないときも同じ。11/5） */
 const itemLines = text => {
@@ -159,7 +171,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
       ul.hidden = !ls.length || mst === "busy" || mst === "done";
       ul.innerHTML = ls.length ? `<li class="lab">こう入ります${matcher ? "（品物一覧に当てないとき）" : ""}</li>` + ls.map(l => l.qty
         ? `<li><span>${esc(l.spec)}</span><span class="num">×${esc(fmtQty(l.qty))}${esc(l.unit)}</span></li>`
-        : `<li class="ask"><span>${esc(l.spec)}</span><span>数が書いてありません。行のおわりに「20本」のように書いてください（品物でない行は、メモへ）</span></li>`).join("") : "";
+        : `<li class="ask"><span>${esc(l.spec)}</span><span>${l.comma ? "カンマのところが、数かサイズか分かりません。「1500本」のように、カンマなしで書いてください" : "数が書いてありません。行のおわりに「20本」のように書いてください（品物でない行は、メモへ）"}</span></li>`).join("") : "";
       g("#mtGoRow").hidden = !matcher || !ls.length || mst !== "none";
       if (!ls.some(l => !l.qty) || mst === "done") g("#eItems").textContent = "";
       zkDraw();

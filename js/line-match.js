@@ -536,7 +536,8 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
         x.lines.forEach(i => covered.add(i));
         const last = parts[x.lines[x.lines.length - 1]];
         const ls = [...new Set(x.lines.flatMap(linesOf))].sort((a, b) => a - b);
-        match.rows.push(mkRow(ls, x.key, x.vals, x.guess, x.qty != null ? x.qty : last.qty, x.unit || last.unit, x.key ? "ai" : "free", x.extra));
+        // カンマのある数（1,500本）は、AI の数より行の読み方を使う。読めないとき（数かサイズか分からない）は聞く（12/23）
+        match.rows.push(mkRow(ls, x.key, x.vals, x.guess, x.qty != null && !last.comma ? x.qty : last.qty, x.unit || last.unit, x.key ? "ai" : "free", x.extra));
       });
       // AI がどこにも入れなかった行は、文のままの品物にする
       todo.filter(i => !covered.has(i)).forEach(i => match.rows.push(mkRow(linesOf(i), null, {}, [], parts[i].qty, parts[i].unit, "free")));
@@ -585,7 +586,7 @@ export function createMatcher({ box, catalog, splitLine, onState }) {
     const asks = r.ask.includes(KIND) ? [KIND] : r.ask;
     const askHTML = asks.map(k => {
       if (SPECIAL.has(k)) return specialHTML(r, i, k, it);
-      if (k === "数") return '<div class="mtr-ask"><span>数が書いてありません。「なおす」で入れてください</span></div>';
+      if (k === "数") return `<div class="mtr-ask"><span>${match.parts[Math.max(...r.lines)].comma ? "カンマのところが、数かサイズか分かりません" : "数が書いてありません"}。「なおす」で入れてください</span></div>`;
       const ch = (optsOf(r).find(o => o[0] === k) || [k, []])[1];
       const g0 = r.vals[k] || "";
       // ボタンの下の小さい字（⚙ 設定の「ボタンの下の字」。FSGP「SGP の管用・スケジュールなし」など。11/5）

@@ -198,7 +198,7 @@ export const isSizeOnly = p => !!p && p.qty != null && !!p.spec && !/[ぁ-んァ
 export function headsOf(parts) {
   const head = {};
   for (let i = 0; i + 1 < parts.length; i++) {
-    if (parts[i].qty != null || !parts[i].spec || !isSizeOnly(parts[i + 1])) continue;
+    if (parts[i].qty != null || parts[i].comma || !parts[i].spec || !isSizeOnly(parts[i + 1])) continue;   // comma＝数は書いてある（カンマで読めない。12/23）
     let j = i + 1;
     for (; j < parts.length && isSizeOnly(parts[j]); j++) head[j] = i;
     i = j - 1;
@@ -235,7 +235,7 @@ export function parseItemsText(text, splitLine) {
   const ls = all.map(x => {
     if (x.gap || !(x.key === "items" || x.key === "memo")) return x;
     let p = splitLine(x.raw);
-    if (p.qty != null && (!(p.qty > 0) || /\d,\d{3}(?:\.\d+)?\s*\D{1,3}$/.test(x.line))) p = { spec: x.line, qty: null, unit: "" };   // 「1,000本」は、けたをまちがえないように手で入れてもらう
+    if (p.qty != null && !(p.qty > 0)) p = { spec: x.line, qty: null, unit: "" };
     const m = p.spec.match(MAT_RE), mat = m ? m[0].trim() : "";
     return { ...x, p, mat, only: !!mat && p.qty == null && p.spec === mat };   // only＝材質だけの行
   });
@@ -247,7 +247,7 @@ export function parseItemsText(text, splitLine) {
     if (SEP_LINE.test(x.line) || COL_HEAD.test(x.line)) return;
     const { p } = x, last = rows[rows.length - 1], next = ls[i + 1];
     if (p.qty != null && !p.spec) {   // 「2個」「x1枚」だけの行
-      if (last && last.qty == null) Object.assign(last, { qty: p.qty, unit: p.unit }); else rest.push(x.raw);
+      if (last && last.qty == null && !last.p.comma) Object.assign(last, { qty: p.qty, unit: p.unit }); else rest.push(x.raw);
       return;
     }
     if (x.only) { head = x.raw; under = 0; return; }
@@ -261,7 +261,7 @@ export function parseItemsText(text, splitLine) {
     rows.push({ mat: own || head, own: !!own, by: own ? "" : head, spec: own ? spec.slice(at).trim() : spec, qty: p.qty, unit: p.unit, p });
   });
   // 品名の行（数なし）＋サイズ・数だけの行 → 「品名 サイズ」（自分の材質がある行・数が書いてある行・図面の番号の行はつなげない）
-  const on = headsOf(rows.map(r => ({ spec: r.p.spec, qty: r.qty }))), used = new Set();
+  const on = headsOf(rows.map(r => ({ spec: r.p.spec, qty: r.qty, comma: r.p.comma }))), used = new Set();
   const out = rows.map((r, i) => {
     const h = rows[on[i]];
     if (!h || r.own || HAS_COUNT.test(h.p.spec) || DRAW_NO.test(r.p.spec)) return r;
