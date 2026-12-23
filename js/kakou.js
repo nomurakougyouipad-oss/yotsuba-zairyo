@@ -5,6 +5,8 @@
 // - 注文は「材料がまだ届いていない」に入り、kind:"kakou"（一覧に「加工品」の印）・unsent:true（まだ送っていない）。
 //   注文の画面の「メールで送る」で送って、Gmail で送信したあとに「送った」を押すと unsent が消える（jimusho-app.js。今の「注文した」と同じ考え方）
 // - 品物の行・ファイルをえらぶ所・注番の欄は、見積依頼（js/mitsumori.js）でも使う（下の「入れる部品」）
+// - 12/23（野村さん・事務員さん）：「文を貼ってまとめて入れる」（見積依頼・加工品）。LINE の文を貼ると、品物が1行ずつ並び、注番・工事件名も入る。
+//   AI は使わず、書いたままの字を分けるだけ（読み方は js/line-parse.js の parseItemsText）
 import { ref, get, push, set, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, auth } from "./firebase.js";
 import { esc, zenkana, toast, openSheet, closeSheet } from "./common.js";
@@ -15,6 +17,8 @@ import { errorText } from "./touroku.js";
 import { okFiles, uploadFile, removeUploaded, sizeText } from "./fairu.js";
 import { isAppSup } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, placeOf, wirePlaceHint } from "./basho.js";
+import { parseItemsText } from "./line-parse.js";
+import { splitLine } from "./line-chumon.js";
 
 export const byOrder = ([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999);
 const MATS = ["SS400", "SUS304", "SUS316L", "SPHC", "SPCC", "SECC", "A5052", "SGP", "STK400", "STKR400"];   // 材質の候補（ほかも書ける）
@@ -22,14 +26,14 @@ export const unitsOr = units => (units && units.length ? units : ["個", "本", 
 export const sendWord = s => (s.send === "mail" ? "メール" : s.send === "line" ? "LINE" : s.send === "fax" ? "FAX" : s.send === "net" ? "ネットで買う" : "");
 
 /* ==================== 入れる部品（加工品・見積依頼） ==================== */
-/** 品物の1行（材質・品名・数・単位・×）。v＝はじめの中身 { mat, spec, qty, unit } */
+/** 品物の1行（材質・品名・数・単位・×）。v＝はじめの中身 { mat, spec, qty, unit, ask（貼った文に数がなかった行。数の欄をオレンジに） } */
 export function itemRowHTML(us, v = {}) {
   const unit = v.unit && !us.includes(v.unit) ? [...us, v.unit] : us;
   return `
     <div class="krow">
       <input class="inp k-mat" list="matList" maxlength="30" placeholder="材質" aria-label="材質" autocomplete="off" value="${esc(v.mat || "")}">
       <textarea class="inp oneline k-spec" rows="1" maxlength="250" placeholder="品名・寸法・加工" aria-label="品名・寸法・加工" data-oneline>${esc(v.spec || "")}</textarea>
-      <input class="inp num k-qty" inputmode="decimal" placeholder="数" aria-label="数" value="${esc(v.qty == null ? "" : String(v.qty))}">
+      <input class="inp num k-qty${v.ask ? " ask" : ""}" inputmode="decimal" placeholder="数" aria-label="数" value="${esc(v.qty == null ? "" : String(v.qty))}">
       <select class="inp k-unit" aria-label="単位">${unit.map(u => `<option${u === v.unit ? " selected" : ""}>${esc(u)}</option>`).join("")}</select>
       <button type="button" class="k-del" data-kdel aria-label="この行を外す">×</button>
     </div>`;
@@ -61,7 +65,57 @@ export function wireItems(p, us) {
       else row.querySelectorAll("input, textarea").forEach(x => { x.value = ""; });   // 1行だけのときは、中を空にする
     }
   });
-  p.addEventListener("input", e => { if (e.target.closest(".krow")) p.querySelector("#eRows").textContent = ""; });
+  p.addEventListener("input", e => {
+    if (!e.target.closest(".krow")) return;
+    p.querySelector("#eRows").textContent = "";
+    if (e.target.matches(".k-qty.ask") && e.target.value.trim()) e.target.classList.remove("ask");
+  });
+}
+
+/** 「文を貼ってまとめて入れる」欄（12/23）。head＝注番・工事件名も入れるか（見積依頼を直すときは、品物だけ） */
+export function pasteFieldHTML(head = true) {
+  return `
+      <div class="field paste"><label for="kPaste">文を貼ってまとめて入れる</label>
+        <textarea id="kPaste" class="inp ta" rows="4" placeholder="LINE の書き込みなどをコピーして、ここに貼ってください。品物が1行ずつ、下の欄に並びます${head ? "（注番・工事件名も入ります）" : ""}。"></textarea>
+        <div class="row"><button type="button" class="btn" id="kRead">読んで並べる</button>
+          <span class="hint">手で入れるときは、そのまま下の欄へ。</span></div>
+        <div id="kReadOut" class="k-read" role="status" hidden></div></div>`;
+}
+/** 貼った文を読んで、品物の行に並べる。もう書いてある行はのこして、その下に足す。読んだら貼る欄は空にする（2つめの文を貼っても、前の文を2回入れない）。
+ *  put(注番, 工事件名)＝注番の欄に入れる（wireChuban の put。直すときはなし）・chuban＝直すときの、この見積の注番 */
+export function wirePaste(p, us, { put = null, chuban = "" } = {}) {
+  const box = p.querySelector("#kPaste"), out = p.querySelector("#kReadOut");
+  let last = "", added = [];   // 前に読んだ文と、そのとき足した行（同じ文を2回貼っても、2回足さない）
+  const say = html => { out.hidden = false; out.innerHTML = html; };
+  const read = () => {
+    const text = box.value.trim();
+    if (!text) { say('<p class="hint bad">先に、LINE の書き込みなどの文を貼ってください。</p>'); return; }
+    if (text === last && added.some(r => r.isConnected)) { box.value = ""; say('<p class="hint warn">同じ文は、もう下の欄に並べています。</p>'); return; }
+    const r = parseItemsText(text, splitLine);
+    if (put && (r.chuban || r.kenmei)) put(r.chuban, r.kenmei);
+    const wrap = p.querySelector("#kRows"), old = [...wrap.querySelectorAll(".krow:not(.head)")];
+    if (r.rows.length) {
+      old.filter(x => ![...x.querySelectorAll("input, textarea")].some(i => i.value.trim())).forEach(x => x.remove());   // 空の行はかたづける
+      const n = wrap.children.length;
+      wrap.insertAdjacentHTML("beforeend", r.rows.map(x => itemRowHTML(us, { ...x, ask: x.qty == null })).join(""));
+      added = [...wrap.children].slice(n);
+      last = text;
+      box.value = "";
+      p.querySelector("#eRows").textContent = "";
+    }
+    const noQty = r.rows.filter(x => x.qty == null).length, heads = Object.entries(r.heads);
+    const got = [r.rows.length ? `品物 ${r.rows.length}行` : "", put && r.chuban ? `注番 ${r.chuban}` : "", put && r.kenmei ? "工事件名" : ""].filter(Boolean).join("・");
+    const other = !put && r.chuban && normalizeChuban(r.chuban) !== chuban;   // 見積依頼を直すとき：べつの注番の文
+    say(`
+      <p class="hint ${!r.rows.length ? "bad" : noQty ? "warn" : "ok"}">${got ? `${esc(got)}を入れました。` : ""}${r.rows.length ? "下の欄をたしかめてください。" : "品物の行が見つかりませんでした。1行に1つ「品名 ×2本」のように書いてあるか、見てください。"}</p>
+      ${noQty ? `<p class="hint warn">数が読めない行が ${noQty}行あります（オレンジの欄）。数を入れてください。品物でない行は × で消してください。</p>` : ""}
+      ${other ? `<p class="hint warn">貼った文の注番は ${esc(r.chuban)} です（この見積は ${esc(chuban)}）。注番はかえていません。</p>` : ""}
+      ${heads.length ? `<p class="hint">${esc(heads.map(([m, n]) => `「${m}」の下の ${n}行`).join("・"))}に、材質を入れました。</p>` : ""}
+      ${r.rest.length ? `<div class="hint">品物に入れなかった行（いるものは、手で入れてください）：<ul>${r.rest.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+      ${r.rows.length ? `<details><summary>貼った文を見る</summary><pre class="src-text">${esc(text)}</pre></details>` : ""}`);
+  };
+  p.querySelector("#kRead").addEventListener("click", read);
+  box.addEventListener("paste", () => setTimeout(read, 0));   // 貼ったら、すぐ読む（LINE の注文と同じ）
 }
 const qtyOf = s => { const n = parseFloat(String(s).normalize("NFKC").replace(/[,，]/g, "")); return Number.isFinite(n) && n > 0 && n < 100000 ? n : 0; };
 /** 品物の行を読む → { rows: [{ mat, spec, qty, unit }] } か { err, focus }（材質も品名も数も空の行は、とばす） */
@@ -145,7 +199,8 @@ export async function uploadPicked(owner, picked, me, prog) {
 
 /** 注番の欄：日報の工事なら、件名・担当を入れる（日報は読むだけ）。sel＝{ chuban, kenmei, tantou?, hint, list, kerr, koji? }。返り値 stop()
  *  koji＝{ hint, list }：見積依頼の「工事担当」（10/29）。人の名前でない担当（なし・よつば・その他）は入れない。担当が入らないときは
- *  hint に「書かなければ文に入らない」と出す。日報にない注番に変えたら、自動で入れた担当は消す。list（datalist）に日報の担当者（工事の多い順） */
+ *  hint に「書かなければ文に入らない」と出す。日報にない注番に変えたら、自動で入れた担当は消す。list（datalist）に日報の担当者（工事の多い順）
+ *  返り値の stop.put(注番, 工事件名)＝貼った文から入れる（12/23。日報にある注番なら、日報の件名に入れかわる。LINE の注文と同じ） */
 export function wireChuban(p, sel) {
   const g = s => p.querySelector(s);
   let jobs = null, autoKenmei = "", autoTantou = "";
@@ -199,7 +254,12 @@ export function wireChuban(p, sel) {
   g(sel.chuban).addEventListener("input", () => { if (CHUBAN_RE.test(normalizeChuban(g(sel.chuban).value))) check(); });
   g(sel.kenmei).addEventListener("input", () => { g(sel.kerr).textContent = ""; });
   if (koji) g(sel.tantou).addEventListener("input", kojiNote);
-  return stop;
+  const put = (chuban, kenmei) => {
+    if (chuban) g(sel.chuban).value = normalizeChuban(chuban);
+    if (kenmei) { g(sel.kenmei).value = autoKenmei = kenmei.slice(0, 100); g(sel.kerr).textContent = ""; }
+    check();
+  };
+  return Object.assign(() => stop(), { put });
 }
 /** 注文する人・事務所の人の候補（⚙ 設定の「注文する人」） */
 export function fillStaff(dl) {
@@ -225,6 +285,7 @@ export function openKakouOrder({ sups, places, units, me, onPlaced }) {
       <div class="panel-head"><div><span class="eyebrow">事務所から注文を入れる</span><h2 id="panelTitle">加工品・めっきの注文（図面つき）</h2></div>
         <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
       <p class="hint">注文の中身と、注文書・図面のファイルを、いっしょに入れます。入れたあと、注文の画面の「メールで送る」で材料屋に送ります。</p>
+      ${pasteFieldHTML()}
       <form id="kakouForm" class="stack" novalidate>
         <div class="field"><label for="kSup">注文先<span class="req">必ず</span></label>
           <select id="kSup" class="inp" data-autofocus>
@@ -272,6 +333,7 @@ export function openKakouOrder({ sups, places, units, me, onPlaced }) {
     stopJobs = wireChuban(p, { chuban: "#kChuban", kenmei: "#kKenmei", tantou: "#kTan", hint: "#hChuban", list: "#kJobList", kerr: "#eKenmei" });
     fillStaff(g("#kStaffList"));
     wireItems(p, us);
+    wirePaste(p, us, { put: stopJobs.put });
     wireFilePick(p, picked);
     p.addEventListener("click", e => {
       const k = e.target.closest("[data-kibou]"), b = e.target.closest("[data-basho]"), kd = e.target.closest("[data-kind]");

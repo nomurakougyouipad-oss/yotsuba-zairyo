@@ -22,7 +22,7 @@ import { companyLines, yen, toPrice, COMPANY, pdfLine, kibouOrder } from "./chum
 import { placePickHTML, pickPlace, onFreeInput, placeOf, placeHintOf, placeHintHTML } from "./basho.js";
 import { pdfName } from "./pdf.js";
 import { filesOf, okFiles, uploadFile, removeUploaded, sizeText, downloadFiles } from "./fairu.js";
-import { byOrder, unitsOr, sendWord, itemsFieldHTML, wireItems, readItems, rowsToLines, linesToRows, filePickHTML, wireFilePick, uploadPicked, wireChuban, fillStaff } from "./kakou.js";
+import { byOrder, unitsOr, sendWord, itemsFieldHTML, wireItems, pasteFieldHTML, wirePaste, readItems, rowsToLines, linesToRows, filePickHTML, wireFilePick, uploadPicked, wireChuban, fillStaff } from "./kakou.js";
 import { printHTML, mitsumoriFaxHTML } from "./fax.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -144,6 +144,7 @@ export function openQuoteForm({ q = null, sups, units, me, onSaved }) {
         <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
       <p class="hint">${edit ? "直したら、もう送った材料屋には、もう一度送ってください（見積の画面の「メールで送る」など）。" : "材料屋に見積を出します。作ったあと、見積の画面の「メールで送る」などで送ります。"}</p>
       ${answered ? '<p class="warn">返事が入っています。品物を直すと、返事の品物ごとの金額と合わなくなることがあります。</p>' : ""}
+      ${pasteFieldHTML(!edit)}
       <form id="qForm" class="stack" novalidate>
         ${edit ? `<div class="field"><span class="lab">見積を出す材料屋</span><p>${esc(Object.values(q.sups || {}).map(s => s.name).join("・"))}</p></div>` : `
         <div class="field"><span class="lab">見積を出す材料屋<span class="req">必ず</span>（いくつでも）</span>
@@ -190,6 +191,7 @@ export function openQuoteForm({ q = null, sups, units, me, onSaved }) {
       koji: { hint: "#hKoji", list: "#kKojiList" } });
     fillStaff(g("#kStaffList"));
     wireItems(p, us);
+    wirePaste(p, us, edit ? { chuban: q.chuban } : { put: stopJobs.put });   // 文を貼ってまとめて入れる（12/23）。直すときは品物だけ
     if (!edit) wireFilePick(p, picked);
     p.addEventListener("click", e => {
       const k = e.target.closest("[data-qk]");

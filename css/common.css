@@ -396,6 +396,10 @@ ul.plain{margin:0;padding-left:1.2em}
 .krow{display:grid;grid-template-columns:110px minmax(0,1fr) 72px 76px 40px;gap:6px;align-items:start}
 .krow.head{font-size:12px;font-weight:700;color:var(--muted)}
 .krow .inp{width:100%;min-width:0}
+.krow .k-qty.ask{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,var(--bg))}  /* 貼った文に数がなかった行（12/23） */
+.k-read{display:flex;flex-direction:column;gap:4px}
+.k-read ul{margin:2px 0 0;padding-left:1.4em;max-height:9em;overflow:auto}
+.k-read summary{cursor:pointer;font-size:13px}
 .k-del{border:0;background:none;font-size:20px;color:var(--muted);min-height:44px}
 @media (max-width:560px){.krow{grid-template-columns:minmax(0,1fr) 72px 76px 40px}.krow .k-mat{grid-column:1/-1}.krow .k-spec{grid-column:1/-1}.krow.head{display:none}}
 .drop{border:2px dashed var(--line);border-radius:10px;padding:12px;text-align:center;color:var(--muted);display:flex;flex-direction:column;gap:8px;align-items:center}

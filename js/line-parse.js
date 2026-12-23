@@ -3,7 +3,8 @@
 // - 12/21（野村さん・YY26097）：「工事番号　YY26097」も注番の見出しとして読む（前は見出しにならず、メモに入っていた）
 // - 注文先の名前は、登録の材料屋の名前と読みかえ（設定の材料屋 → 読みかえ）でそろえる。知らない名前は勝手に足さない
 // - 届け先・材料屋の名前はコードに書かない（データベースの表から読む）
-// - このファイルは画面を持たない（js/line-chumon.js から使う）
+// - 12/23（野村さん・事務員さん）：見積依頼・加工品の「文を貼ってまとめて入れる」（parseItemsText）。AI は使わず、書いたままの字で品物の行に分ける
+// - このファイルは画面を持たない（js/line-chumon.js・js/kakou.js から使う）
 
 const nfkc = s => String(s ?? "").normalize("NFKC");
 const clean = s => nfkc(s).replace(/[\t　]/g, " ").replace(/\s+/g, " ").trim();
@@ -35,26 +36,36 @@ const LABELS = [
   ["basho", /^(納品場所|納入場所|納品先|納入先|届け先)/], ["chumonsha", /^注文者/], ["tantou", /^担当者?/],
 ];
 
-/** LINE の書き込み → { supplier, kenmei, chuban, items, kibou, basho, chumonsha, tantou, memo }（どれも文字） */
-export function parseLineText(text) {
-  const f = { supplier: [], kenmei: [], chuban: [], items: [], kibou: [], basho: [], chumonsha: [], tantou: [], memo: [] };
-  let cur = null;
+/** 文を1行ずつ、見出しで分ける（LINE の注文と、見積依頼・加工品の「文を貼ってまとめて入れる」で同じ分け方。12/23）
+ *  → [{ key（欄。見出しがなければ "memo"）, head（見出しの字）, line（字をそろえた行）, raw（書いたままの行） }]。空の行は { gap: true } */
+function splitLabels(text) {
+  const out = [], n = {};   // n＝欄ごとの行の数
+  let cur = null, head = "";
+  const add = (key, line, raw) => { n[key] = (n[key] || 0) + 1; out.push({ key, head: key === "memo" ? "" : head, line, raw }); };
   for (const raw of String(text || "").split(/\r?\n/)) {
     const line = clean(raw);
-    if (!line) { if (cur && f[cur].length) cur = null; continue; }
+    if (!line) { if (cur && n[cur]) cur = null; out.push({ gap: true }); continue; }
     if (/^(午前|午後)?\s*\d{1,2}:\d{2}$/.test(line)) continue;   // LINE の時刻だけの行
     if (GREET.test(line)) continue;                               // あいさつだけの行は、どの欄にも入れない
     const hit = LABELS.find(([, re]) => re.test(line));
     if (hit) {
       cur = hit[0];
-      const rest = line.replace(hit[1], "").replace(/^[\s:：・]+/, "").trim();
-      if (rest) f[cur].push(rest);
+      head = line.match(hit[1])[0];
+      const cut = s => s.replace(hit[1], "").replace(/^[\s:：・]+/, "").trim();
+      if (cut(line)) add(cur, cut(line), cut(raw.trim()));
       continue;
     }
     // 品名は何行でも。ほかの欄は1行だけ（見出しの次の行に書く人もいるので、1行目はその欄。2行目からはメモ）
-    if (cur && cur !== "items" && f[cur].length) cur = null;
-    (cur ? f[cur] : f.memo).push(line);
+    if (cur && cur !== "items" && n[cur]) cur = null;
+    add(cur || "memo", line, raw.trim());
   }
+  return out;
+}
+
+/** LINE の書き込み → { supplier, kenmei, chuban, items, kibou, basho, chumonsha, tantou, memo }（どれも文字） */
+export function parseLineText(text) {
+  const f = { supplier: [], kenmei: [], chuban: [], items: [], kibou: [], basho: [], chumonsha: [], tantou: [], memo: [] };
+  for (const x of splitLabels(text)) if (!x.gap) f[x.key].push(x.line);
   const chubanText = f.chuban.join(" ").toUpperCase();
   return {
     supplier: f.supplier.join(" ").replace(/\s*(御中|様)\s*$/, "").trim(),
@@ -193,6 +204,73 @@ export function headsOf(parts) {
     i = j - 1;
   }
   return head;
+}
+
+/* ---------- 文を貼ってまとめて入れる（見積依頼・加工品。12/23 野村さん） ----------
+   事務員さん：見積依頼の品物を1行ずつ入れるのが大変。AI は使わず、書いたままの字を、材質・品名・数・単位に分けるだけ */
+/** 頭の材質（字をそろえた行でくらべる）。うしろが空白・日本語・行のおわりのときだけ（「STK-φ27.2」「SUS304FB-6」のように、つづいている字は分けない） */
+const MAT_RE = new RegExp("^(?:SUS\\d{3}[A-Z0-9]*(?:-D)?|SUS \\d{3}L?|SUS|SS\\d{3}|SPHC|SPCC|SECC|SGCC|SGHC|S\\d{2}C|SCM\\d{3}|SKD?\\d{1,2}|SM\\d{3}[A-C]?|SN\\d{3}[A-C]?" +
+  "|STKR?\\d{3}|STKM\\d{2}[A-C]?|STP[GTY]\\d{0,3}|F?SGP|SNB-?\\d{1,2}|FCMB|FCD?\\d{3}|A(?:1050|1100|2017|5052|5056|5083|6061|6063|7075)P?|C(?:1020|1100|2680|2801|3604)[A-Z]{0,2}|ユニクロ(?= |$))" +
+  "(?:\\([白黒]\\)|[白黒](?= |$))?(?=[ ぁ-んァ-ヴ一-龯]|$)", "i");
+/** 字をそろえた行の頭の字（want）が、書いたままの行（raw）の何文字めまでかを見て、書いたままの字で切る（全角・（）・㎜ などを変えない） */
+const rawHead = (raw, want) => { for (let i = 0; i <= raw.length; i++) if (clean(raw.slice(0, i)) === want) return i; return -1; };
+const SEP_LINE = /^[=\-ー─━―—_*~〜・]{3,}$/;                                         // 「-----」だけの行
+const COL_HEAD = /^(?:材質|品名|品目|数量|数|単位|寸法|サイズ|規格|加工|備考|[ ・、,/|()])+$/;   // 「材質 品名 数量」など、表の見出しだけの行
+const NOTE_LINE = /^[※【(]/;                                                          // 「※別紙図面参照」など（数がないとき）
+/** 数はあるのに読めない行（「…(3'x6'版)x1」「…x2本(預かり分より)」）は、下のサイズの行の品名にしない */
+const HAS_COUNT = /[x×*✖]\s*\d+\s*(?:本|枚|個|組|箱|式|セット)?\s*(?:\(.*)?$/i;
+
+/** 図面の番号だけの行（6134-03-01・HD26893-01-01）。大きさではないので、上の品名とつなげない */
+const DRAW_NO = /^[A-Z]{0,3}\d{3,}(?:[-_][0-9A-Z]+){2,}$/i;
+
+/** 貼った文 → { chuban, kenmei, rows: [{ mat, spec, qty, unit }], rest: [品物にしなかった行], heads: { 材質: 行の数 } }
+ *  splitLine … LINE の注文と同じ、行のおわりの数と単位を読むプログラム（js/line-chumon.js）
+ *  - 品名の見出しの中の行（見出しがどこにもない文は、全部の行）を品物にする。ほかの所の行は、数が書いてあるか、品物の頭になる行だけ
+ *  - 「SUS304」だけの行は、その下の行の材質（自分の材質がある行・つぎの材質の行まで）。heads に、入れた行の数
+ *  - 品名だけの行のあとに、サイズ・数だけの行がつづくときは「品名 サイズ」にする（headsOf。LINE の注文と同じ）
+ *  - 「2個」だけの行は、上の行の数。数が読めない行は qty: null（画面で入れてもらう） */
+export function parseItemsText(text, splitLine) {
+  const { chuban, kenmei } = parseLineText(text);
+  const all = splitLabels(text), plain = !all.some(x => x.key && x.key !== "memo"), rest = [];
+  const ls = all.map(x => {
+    if (x.gap || !(x.key === "items" || x.key === "memo")) return x;
+    let p = splitLine(x.raw);
+    if (p.qty != null && (!(p.qty > 0) || /\d,\d{3}(?:\.\d+)?\s*\D{1,3}$/.test(x.line))) p = { spec: x.line, qty: null, unit: "" };   // 「1,000本」は、けたをまちがえないように手で入れてもらう
+    const m = p.spec.match(MAT_RE), mat = m ? m[0].trim() : "";
+    return { ...x, p, mat, only: !!mat && p.qty == null && p.spec === mat };   // only＝材質だけの行
+  });
+  const rows = [];
+  let head = "", under = 0;   // head＝材質だけの行の材質（書いたままの字）・under＝その下に入れた行の数
+  ls.forEach((x, i) => {
+    if (x.gap) { if (under) head = ""; return; }
+    if (!x.p) { if (x.key !== "chuban" && x.key !== "kenmei") rest.push(`${x.head}　${x.raw}`); return; }
+    if (SEP_LINE.test(x.line) || COL_HEAD.test(x.line)) return;
+    const { p } = x, last = rows[rows.length - 1], next = ls[i + 1];
+    if (p.qty != null && !p.spec) {   // 「2個」「x1枚」だけの行
+      if (last && last.qty == null) Object.assign(last, { qty: p.qty, unit: p.unit }); else rest.push(x.raw);
+      return;
+    }
+    if (x.only) { head = x.raw; under = 0; return; }
+    const lead = next && next.p && next.p.qty != null && (!next.p.spec || isSizeOnly(next.p));   // つぎの行がサイズ・数だけ＝品名の行
+    if ((p.qty == null && (NOTE_LINE.test(x.line) || maskTel(x.raw) !== x.raw)) || !(x.key === "items" || plain || p.qty != null || lead)) { rest.push(x.raw); return; }
+    // 書いたままの字で切る：うしろの数をとって、頭の材質を分ける
+    const end = rawHead(x.raw, p.spec), spec = end < 0 ? p.spec : x.raw.slice(0, end).trim();
+    const at = x.mat ? rawHead(spec, x.mat) : -1, own = at > 0 && spec.slice(at).trim() ? spec.slice(0, at).trim() : "";
+    if (own) head = "";
+    else if (head) under++;
+    rows.push({ mat: own || head, own: !!own, by: own ? "" : head, spec: own ? spec.slice(at).trim() : spec, qty: p.qty, unit: p.unit, p });
+  });
+  // 品名の行（数なし）＋サイズ・数だけの行 → 「品名 サイズ」（自分の材質がある行・数が書いてある行・図面の番号の行はつなげない）
+  const on = headsOf(rows.map(r => ({ spec: r.p.spec, qty: r.qty }))), used = new Set();
+  const out = rows.map((r, i) => {
+    const h = rows[on[i]];
+    if (!h || r.own || HAS_COUNT.test(h.p.spec) || DRAW_NO.test(r.p.spec)) return r;
+    used.add(on[i]);
+    return { ...r, mat: h.mat || r.mat, by: h.by, spec: `${h.spec} ${r.spec}` };
+  }).filter((r, i) => !used.has(i));
+  const heads = {};
+  out.forEach(r => { if (r.by) heads[r.by] = (heads[r.by] || 0) + 1; });
+  return { chuban, kenmei, rows: out.map(({ mat, spec, qty, unit }) => ({ mat, spec, qty, unit })), rest, heads };
 }
 
 /* ---------- 覚えた当て方（7-4） ----------
