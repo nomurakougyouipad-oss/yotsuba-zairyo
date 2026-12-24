@@ -940,6 +940,14 @@ ul.plain{margin:0;padding-left:1.2em}
 .photos.drop{outline:2px dashed var(--amber);outline-offset:4px;border-radius:8px}
 .attach{display:flex;flex-direction:column;gap:8px}
 .shoplink{font-weight:700;color:var(--blue);overflow-wrap:anywhere;align-self:flex-start;min-height:32px;display:inline-flex;align-items:center}
+/* 注文書の紙（材料屋のアプリ。12/24） */
+.paperbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.86);display:flex;flex-direction:column}
+.paper-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;background:var(--surface);color:var(--fg)}
+.paper-area{flex:1;overflow:auto;padding:12px}
+.paper-fit{margin:0 auto;overflow:hidden;background:#fff}
+.paper-fit iframe{display:block;width:794px;border:0;transform-origin:0 0;background:#fff}
+.paper-btn{align-self:flex-start;margin-top:auto}
+.a-kilo{display:block;margin-top:2px}
 .lightbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;padding:16px}
 .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;background:#fff}
 .lightbox .x{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px}
