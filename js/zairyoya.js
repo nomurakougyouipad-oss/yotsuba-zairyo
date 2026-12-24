@@ -10,8 +10,9 @@ import { $, esc, zenkana, toast, initTheme, watchVersion, registerSW, openSheet,
 import { whoAmI, registerSup, errorText, isIPhoneBrowser } from "./touroku.js";
 import { lineText, kibouText, fmtQty } from "./tanomu.js";
 import { pushState, enablePush, disablePush, refreshPush, testPush } from "./tsuuchi.js";
-import { yen, slipsOf, supAddSlip, supSeePrice, kibouOrder } from "./chumon.js";
-import { slipFormHTML, wireSlipForm, readSlipForm } from "./kingaku.js";
+import { yen, toPrice, slipsOf, supAddSlip, supSeePrice, kibouOrder } from "./chumon.js";
+import { slipFormHTML, wireSlipForm, readSlipForm, calcSlipForm } from "./kingaku.js";
+import { hasPaper, openPaper } from "./chumonsho.js";
 import { sizeText } from "./fairu.js";
 import { openAzukari } from "./azukari.js";
 import { openPhoto } from "./shashin.js";
@@ -126,6 +127,11 @@ function showCode(me) {
      事務所が先に納品書の金額を入れていたら、入れずに、金額をたしかめて「わかりました」（持ち主 3A）。送ったあとは直せない（電話。持ち主 2A）
    - 2-5：図面・写真は、サーバーの係（zairyoSupFiles）が「自分あての注文か・取り消しでないか」を調べてから渡すリンクで出す。
      写真は品物の下に小さく（持ち主 1A）。リンクは事務所と同じ形（2A）。取り消しのほかは「終わった」注文でも出す（3A）
+   - 12/24 野村さん：タブを3つにした（① 受ける／② 届ける・金額／③ 終わった）。② で金額も入れて「届けました」を1回押すと、届けた＋金額まで終わる。
+     「本当に？」は聞かない（かわりに、ボタンに送る金額を出す）。金額が分からなければ空のまま押せて、② に「金額まだ」でのこる。
+     データの形（supState）とルールは前のまま（accepted → delivered → priced を、つづけて2回書く）
+   - 12/24：Kg と ¥/kg を入れると単価が出る。¥/kg は、同じ品物の前回の値段を先に入れておく（kiloHints）。注文の単位が kg なら、重さも先に入れておく
+   - 12/24：注文書の紙（事務所がメールにつける PDF と同じ）を、カードと注文の画面から見る（js/chumonsho.js）
    - 2-6：通知をオンにすると、新しい注文・直した・取り消しが届く（サーバーの係 zairyoNotifyOrder）。押すと zairyoya.html?o=注文 で、その注文を開く。
      一覧のカードは色の帯と大きな印（新しい・直した・取り消し）、「① 受ける」の数は赤。印は「受けました」「わかりました」を押すまで消えない。
      直した注文は、直したところに色をつけて「4枚 → 5枚」（事務所が直す前の値 supPrev とくらべる）。取り消しの注文は全体を灰色に、品物に線 */
@@ -138,11 +144,9 @@ const edited = o => !isCx(o) && !!o.supEditedAt && !(o.supEditSeenAt >= o.supEdi
 const TABS = [
   { id: "uke", label: "① 受ける", hint: "新しい注文です。中身を見て、届ける日を入れて「受けました」を押してください。事務所が直した・取り消した注文も、ここに出ます。",
     has: o => needCx(o) || edited(o) || (!isCx(o) && o.supState === "sent") },
-  { id: "todokeru", label: "② 届ける", hint: "受けた注文です。届けたら「届けました」を押してください。",
-    has: o => !isCx(o) && !edited(o) && o.supState === "accepted" },
-  { id: "kingaku", label: "③ 金額を入れる", hint: "届けた注文です。金額を入れてください。",
-    has: o => !isCx(o) && !edited(o) && o.supState === "delivered" },
-  { id: "owari", label: "終わった", hint: "金額まで入れた注文と、取り消しになった注文です。",
+  { id: "todokeru", label: "② 届ける・金額", hint: "受けた注文です。届けたら、金額を入れて「届けました」を押してください。金額は、あとからでも入れられます。",
+    has: o => !isCx(o) && !edited(o) && (o.supState === "accepted" || o.supState === "delivered") },
+  { id: "owari", label: "③ 終わった", hint: "金額まで入れた注文と、取り消しになった注文です。",
     has: o => (isCx(o) && !needCx(o)) || (!isCx(o) && !edited(o) && o.supState === "priced") },
 ];
 const pad = n => String(n).padStart(2, "0");
@@ -155,8 +159,8 @@ const hasSlips = o => slipsOf(o).length > 0;
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
 /** 希望日の早い順（最短がいちばん上）。同じなら、送られた順 */
 const byKibou = (a, b) => (a.kibou === "最短" ? "0" : a.kibou || "9").localeCompare(b.kibou === "最短" ? "0" : b.kibou || "9") || ((a.supSentAt || 0) - (b.supSentAt || 0));
-/** 届ける日の早い順 */
-const byDeliver = (a, b) => (a.deliverDate || "9").localeCompare(b.deliverDate || "9") || byKibou(a, b);
+/** 届ける日の早い順（もう届けて、金額だけまだの注文は、そのあと） */
+const byDeliver = (a, b) => (a.supState === "delivered") - (b.supState === "delivered") || (a.deliverDate || "9").localeCompare(b.deliverDate || "9") || byKibou(a, b);
 
 function showHome(me) {
   $("#who").textContent = `${me.supName || "材料屋"}・${me.name}`;
@@ -164,7 +168,7 @@ function showHome(me) {
   let tab = "uke";
   try { const t = localStorage.getItem(TAB_KEY); if (TABS.some(x => x.id === t)) tab = t; } catch (err) { }
   let orders = null, openId = "";
-  const ui = {};   // 注文の画面だけの状態 { 注文: { changeDate, askDeliver, dirty（金額を入れかけ）, pending（送る前のたしかめ）, draft（やめたときの入れかけ） } }
+  const ui = {};   // 注文の画面だけの状態 { 注文: { changeDate, dirty（金額を入れかけ）, raw（入れかけの字。画面をかきなおしても、閉じてもう一度開いてものこす） } }
   main.innerHTML = `
     <section class="card sup-head"><span class="eyebrow">よつば建設工業さまからの注文</span>
       <div class="sup-push" id="supPush"></div>
@@ -214,15 +218,15 @@ function showHome(me) {
     list = tab === "todokeru" ? list.sort(byDeliver) : list.sort((a, b) => (b.supSentAt || b.orderedAt || 0) - (a.supSentAt || a.orderedAt || 0));
     $("#supList").innerHTML = list.length ? `<div class="ocards">${list.map(cardHTML).join("")}</div>`
       : `<p class="empty">${tab === "uke" ? "新しい注文は、ありません。" : "ありません。"}</p>`;
-    // 開いている注文の画面も、かきなおす（日付を入れている途中・「本当に？」の途中・金額を入れかけのときはそのまま。
+    // 開いている注文の画面も、かきなおす（日付を入れている途中・金額を入れかけのときはそのまま。
     // ただし金額を入れかけでも、取り消し・直し・事務所が金額を入れた、なら、かきなおす）
     const w = document.getElementById("supOrderWrap");
     const o = openId && w && ls.find(x => x.id === openId);
     if (o) {
       const u = ui[openId] || {};
       const typing = document.activeElement && w.contains(document.activeElement) && document.activeElement.matches("input");
-      const pricing = (u.dirty || u.pending) && o.supState === "delivered" && !isCx(o) && !edited(o) && !hasSlips(o);
-      if (force || (!typing && !u.askDeliver && !pricing)) openOrder(o, true);
+      const pricing = u.dirty && (o.supState === "accepted" || o.supState === "delivered") && !isCx(o) && !edited(o) && !hasSlips(o);
+      if (force || (!typing && !pricing)) openOrder(o, true);
     }
   };
   // データが変わった・ボタンを押したあとのかきなおし：見ていたカードを同じ高さにのこす（タブを押したときは、ふつうの draw。11/2 持ち主）
@@ -235,13 +239,13 @@ function showHome(me) {
       p.scrollTop = y;
       const w = p.querySelector("#supOrderWrap");
       const box = w.querySelector("[data-slipform]");
-      if (box) wireSlipForm(box, () => { (ui[o.id] || (ui[o.id] = {})).dirty = true; });   // 金額の欄（js/kingaku.js）
+      if (box) setupPrice(w, box, o, ui[o.id], kiloHints(orders || [], o));   // 金額の欄（js/kingaku.js）
       if (!isCx(o) && hasAttach(o)) fillDownloads(w, o);   // 図面・写真（2-5）
       w.addEventListener("click", e => onAct(e, w).catch(ex => {
         const er = w.querySelector(".act-err");
         if (er) er.textContent = "うまくいきませんでした（" + errorText(ex) + "）";
       }));
-    }, { side: true, onClose: () => { openId = ""; } });
+    }, { side: true, onClose: () => { grabPrice(ui[o.id]); openId = ""; } });
   };
   /** 注文の画面のボタン（受けました・届ける日を変える・届けました・わかりました） */
   async function onAct(e, w) {
@@ -258,6 +262,7 @@ function showHome(me) {
       saveFiles(bs.map(b => b.dataset.url));
       return;
     }
+    if (act === "paper") { openPaper(o); return; }   // 注文書（12/24）
     if (act === "ph") { if (t.dataset.url) openPhoto("", t.dataset.url); return; }
     const busy = async (label, upd, msg) => {
       if (!online) throw new Error("サーバーとつながっていません。電波やネットをたしかめて、もう一度押してください");
@@ -275,7 +280,7 @@ function showHome(me) {
       if (!isDate(d)) { err.textContent = "届ける日をえらんでください"; w.querySelector("#dDate").focus(); return; }
       // タブは、かえない（見ていた一覧の所のまま。つぎのタブにかえると、後ろの一覧が短くなって上にもどっていた。11/2 持ち主）
       await busy("しまっています…", { supState: "accepted", supAcceptedAt: serverTimestamp(), supAcceptedBy: me.name, deliverDate: d },
-        `受けました。${kibouText(d)} に届ける予定を、よつば建設工業に知らせました（「② 届ける」に入りました）`);
+        `受けました。${kibouText(d)} に届ける予定を、よつば建設工業に知らせました（「② 届ける・金額」に入りました）`);
     } else if (act === "date") { u.changeDate = true; openOrder(o, true); }
     else if (act === "dateno") { u.changeDate = false; openOrder(o, true); }
     else if (act === "dateyes") {
@@ -283,44 +288,46 @@ function showHome(me) {
       if (!isDate(d)) { err.textContent = "届ける日をえらんでください"; return; }
       u.changeDate = false;
       await busy("しまっています…", { deliverDate: d }, `届ける日を ${kibouText(d)} に変えました`);
-    } else if (act === "deliver") { u.askDeliver = true; openOrder(o, true); }
-    else if (act === "deliverno") { u.askDeliver = false; openOrder(o, true); }
-    else if (act === "deliveryes") {   // 届けました（よつば建設工業の「届いた」にもなる。もう「届いた」なら、そのまま）
-      u.askDeliver = false;
-      const by = `${me.supName || "材料屋"}（${me.name}）`.slice(0, 40);
-      await busy("しまっています…", {
-        supState: "delivered", supDeliveredAt: serverTimestamp(), supDeliveredBy: me.name,
-        ...(o.status === "wait" ? { status: "arrived", arrivedAt: serverTimestamp(), arrivedBy: by } : {}),
-      }, "届けました。よつば建設工業の「届いた」にもなりました（「③ 金額を入れる」に入りました）");
-    } else if (act === "cxseen") {
-      await busy("しまっています…", { supCxSeenAt: serverTimestamp() }, "取り消しを、たしかめました（「終わった」に入りました）");
-    } else if (act === "editseen") {
-      await busy("しまっています…", { supEditSeenAt: serverTimestamp() }, "直したところを、たしかめました");
-    } else if (act === "price") {   // この金額を送る → 送る前のたしかめ（2-4）
-      const box = w.querySelector("[data-slipform]"), r = readSlipForm(box, o);
+    } else if (act === "deliver" || act === "price") {
+      // 届けました（12/24：1回で終わり）。金額が入っていれば金額も送る。よつば建設工業の「届いた」と「納品書の金額」になる
+      const box = w.querySelector("[data-slipform]"), first = o.supState === "accepted", seen = hasSlips(o);
+      const r = box && !seen ? readPrice(box, o) : {};
       if (r.err) { box.querySelector('[data-s="err"]').textContent = r.err; r.focus.focus(); return; }
-      u.pending = r.slip;
-      openOrder(o, true);
-    } else if (act === "priceno") {   // やめる：入れた値のまま、欄にもどす
-      u.draft = u.pending; u.pending = null; u.dirty = true;
-      openOrder(o, true);
-    } else if (act === "priceyes") {   // 送る：よつば建設工業の「納品書の金額」になる
+      if (!first && !r.slip) { box.querySelector('[data-s="err"]').textContent = "金額を入れてください"; box.querySelector(".arow[data-lid] input").focus(); return; }
+      const by = `${me.supName || "材料屋"}（${me.name}）`.slice(0, 40);
+      u.dirty = true;   // 送っている間は、かきなおさない（失敗したときに、入れた字をのこすため）
+      let step = first ? 0 : 1;
       try {
-        await busy("送っています…", () => supAddSlip(o, u.pending, me), `${yen(u.pending.amount)}円を送りました。よつば建設工業の「納品書の金額」になりました（「終わった」に入りました）`);
+        await busy("送っています…", async () => {
+          if (first) {
+            await update(ref(db, base), {
+              supState: "delivered", supDeliveredAt: serverTimestamp(), supDeliveredBy: me.name,
+              ...(o.status === "wait" ? { status: "arrived", arrivedAt: serverTimestamp(), arrivedBy: by } : {}),
+            });
+            step = 1;
+          }
+          if (r.slip) await supAddSlip(o, r.slip, me);
+          else if (seen) await supSeePrice(o, me);
+          u.dirty = false; u.raw = null;
+        }, r.slip ? `${first ? "届けました。" : ""}${yen(r.slip.amount)}円を送りました（「③ 終わった」に入りました）`
+          : seen ? "届けました（「③ 終わった」に入りました）" : "届けました。金額が分かったら、この注文に入れてください");
       } catch (ex) {
         const now = live().find(x => x.id === o.id);
-        if (now && hasSlips(now)) {   // 入れている間に、事務所が先に入れた
-          u.pending = null; u.draft = null; u.dirty = false;
+        if (step && now && openId === o.id) {   // 「届けた」はできて、金額だけ送れなかった
+          if (hasSlips(now)) { u.dirty = false; u.raw = null; redraw(true); toast("よつば建設工業が、さきに金額を入れていました。金額をたしかめてください"); return; }
           redraw(true);
-          toast("よつば建設工業が、さきに金額を入れていました。金額をたしかめてください");
+          const er = document.querySelector("#supOrderWrap .act-err");
+          if (er) er.textContent = `${first ? "「届けました」はできましたが、" : ""}金額を送れませんでした（${errorText(ex)}）。もう一度「この金額を送る」を押してください`;
           return;
         }
         throw ex;
       }
-      u.pending = null; u.draft = null; u.dirty = false;
-      redraw(true);
+    } else if (act === "cxseen") {
+      await busy("しまっています…", { supCxSeenAt: serverTimestamp() }, "取り消しを、たしかめました（「③ 終わった」に入りました）");
+    } else if (act === "editseen") {
+      await busy("しまっています…", { supEditSeenAt: serverTimestamp() }, "直したところを、たしかめました");
     } else if (act === "priceseen") {   // 事務所が入れた金額をたしかめた（持ち主 3A）
-      await busy("しまっています…", () => supSeePrice(o, me), "金額をたしかめました（「終わった」に入りました）");
+      await busy("しまっています…", () => supSeePrice(o, me), "金額をたしかめました（「③ 終わった」に入りました）");
     }
   }
   main.addEventListener("click", async e => {
@@ -344,6 +351,8 @@ function showHome(me) {
       draw();
       return;
     }
+    const pp = e.target.closest("[data-paper]");   // 注文書（12/24。カードは開かずに、紙だけ出す）
+    if (pp) { const o = (orders || []).find(x => x.id === pp.dataset.paper); if (o) openPaper(o); return; }
     const c = e.target.closest("[data-o]");
     if (c) { const o = (orders || []).find(x => x.id === c.dataset.o); if (o) openOrder(o); }
   });
@@ -378,7 +387,7 @@ function cardHTML(o) {
   const cx = isCx(o);
   const color = cx ? "var(--grey)" : edited(o) ? "var(--amber)" : o.supState === "delivered" ? "var(--blue)" : o.supState === "priced" ? "var(--grey)" : "var(--amber)";
   const chip = needCx(o) ? "取り消しになりました" : cx ? "取り消し" : edited(o) ? "事務所が直しました"
-    : o.supState === "sent" ? "新しい注文" : o.supState === "accepted" ? (o.supVia === "line" ? "LINE・電話で受けた" : "受けた") : o.supState === "delivered" ? "届けた" : "おわり";
+    : o.supState === "sent" ? "新しい注文" : o.supState === "accepted" ? (o.supVia === "line" ? "LINE・電話で受けた" : "受けた") : o.supState === "delivered" ? "届けた・金額まだ" : "おわり";
   const solid = needCx(o) || edited(o) || (!cx && o.supState === "sent");
   const mk = markOf(o);   // 新しい・直した・取り消し（2-6。「受けました」「わかりました」まで消えない）
   return `
@@ -395,6 +404,7 @@ function cardHTML(o) {
         <div><dt>注文日</dt><dd>${o.supSentAt || o.orderedAt ? md(o.supSentAt || o.orderedAt) : ""}</dd></div>
         ${o.supState === "priced" && !cx && o.nouhin != null ? `<div><dt>金額</dt><dd>${yen(o.nouhin)}円</dd></div>` : ""}
       </dl>
+      ${hasPaper(o) ? `<button type="button" class="btn paper-btn" data-paper="${esc(o.id)}">注文書を見る</button>` : ""}
     </article>`;
 }
 
@@ -422,37 +432,126 @@ function actHTML(o, u) {
       ${dateIn(isDate(o.kibou) ? o.kibou : "")}
       <button type="button" class="btn primary big" data-act="accept">受けました</button>${err}
       <p class="hint">受けられないとき・わからないことがあるときは、よつば建設工業に電話してください。</p></div>`;
-  if (o.supState === "accepted") return `
-    <div class="block act" style="--c:var(--amber)"><h3>つぎにやること：届ける</h3>
-      <p>届ける日：<b>${o.deliverDate ? esc(kibouText(o.deliverDate)) : "まだ決めていません"}</b></p>
-      ${u.changeDate ? `${dateIn(o.deliverDate)}<div class="row"><button type="button" class="btn primary" data-act="dateyes">この日に変える</button><button type="button" class="btn" data-act="dateno">やめる</button></div>`
-        : u.askDeliver ? `<div class="confirm"><p class="confirm-q">届けましたか？（よつば建設工業の「届いた」にもなります）</p>
-          <div class="confirm-btns"><button type="button" class="btn primary" data-act="deliveryes">届けました</button><button type="button" class="btn" data-act="deliverno">やめる</button></div></div>`
-        : `${azOf(o) ? '<p class="hint">「預かりから」の分は、届けると、預かりの残りから自動でへります。</p>' : ""}<div class="row"><button type="button" class="btn primary big" data-act="deliver">届けました</button><button type="button" class="btn" data-act="date">${o.deliverDate ? "届ける日を変える" : "届ける日を入れる"}</button></div>`}
-      ${err}</div>`;
   const slipsText = slipsOf(o).map(([, s]) => (s.date ? `${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8))} の納品書` : "納品書")).join("・");
+  const had = `<p>金額は、よつば建設工業がもう入れています：<b>${yen(o.nouhin)}円</b>（税抜・${esc(slipsText)}）</p>
+      <p class="hint">ちがっていたら、よつば建設工業に電話してください。</p>`;
+  if (o.supState === "accepted") return `
+    <div class="block act" style="--c:var(--amber)"><h3>つぎにやること：届ける・金額</h3>
+      ${u.changeDate ? `${dateIn(o.deliverDate)}<div class="row"><button type="button" class="btn primary" data-act="dateyes">この日に変える</button><button type="button" class="btn" data-act="dateno">やめる</button></div>`
+        : `<div class="row"><span>届ける日：<b>${o.deliverDate ? esc(kibouText(o.deliverDate)) : "まだ決めていません"}</b></span><button type="button" class="linkbtn" data-act="date">${o.deliverDate ? "変える" : "入れる"}</button></div>`}
+      ${azOf(o) ? '<p class="hint">「預かりから」の分は、届けると、預かりの残りから自動でへります。</p>' : ""}
+      ${hasSlips(o) ? had : slipFormHTML(o)}
+      <button type="button" class="btn primary big" data-act="deliver" data-go>届けました</button>
+      ${hasSlips(o) ? "" : '<p class="hint">金額がまだ分からないときは、空のまま押せます。あとで、この注文に入れられます。</p>'}${err}</div>`;
   if (o.supState === "delivered" && hasSlips(o)) return `
     <div class="block act" style="--c:var(--blue)"><h3>つぎにやること：金額をたしかめる</h3>
-      <p>よつば建設工業が、もう納品書の金額を入れています。</p>
-      <p>金額：<b>${yen(o.nouhin)}円</b>（税抜・${esc(slipsText)}）</p>
-      <p class="hint">ちがっていたら、よつば建設工業に電話してください。</p>
+      ${had}
       <button type="button" class="btn primary big" data-act="priceseen">わかりました</button>${err}</div>`;
-  if (o.supState === "delivered" && u.pending) return `
-    <div class="block act" style="--c:var(--blue)"><h3>つぎにやること：金額を入れる</h3>
-      <div class="confirm"><p class="confirm-q">合計 ${yen(u.pending.amount)}円（税抜）で送りますか？</p>
-        <p class="hint">送ったあと、金額がちがっていたら、よつば建設工業に電話してください（事務所が直します）。</p>
-        <div class="confirm-btns"><button type="button" class="btn primary" data-act="priceyes">送る</button><button type="button" class="btn" data-act="priceno">やめる</button></div></div>${err}</div>`;
   if (o.supState === "delivered") return `
     <div class="block act" style="--c:var(--blue)"><h3>つぎにやること：金額を入れる</h3>
-      <p>${o.supDeliveredAt ? `${md(o.supDeliveredAt)} に届けました。` : "届けました。"}品物ごとに単価を入れると、合計が出ます（税抜）。</p>
-      ${slipFormHTML(o, { slip: u.draft || null, date: o.supDeliveredAt ? dayOf(o.supDeliveredAt) : "" })}
-      <button type="button" class="btn primary big" data-act="price">この金額を送る</button>
-      <p class="hint">送ると、よつば建設工業の「納品書の金額」になります。</p>${err}</div>`;
+      <p>${o.supDeliveredAt ? `${md(o.supDeliveredAt)} に届けました。` : "届けました。"}金額がまだです。</p>
+      ${slipFormHTML(o, { date: o.supDeliveredAt ? dayOf(o.supDeliveredAt) : "" })}
+      <button type="button" class="btn primary big" data-act="price" data-go>この金額を送る</button>${err}</div>`;
   const sup = (o.slips || {}).sup;
   return `<div class="block act" style="--c:var(--grey)"><h3>この注文はおわりです</h3>
       ${o.nouhin != null ? `<p>金額：<b>${yen(o.nouhin)}円</b>（税抜${o.supPricedAt ? `・${md(o.supPricedAt)} に${sup ? "送りました" : "たしかめました"}` : ""}）</p>` : ""}
       ${sup && sup.fixBy ? `<p class="warn">よつば建設工業が金額を直しました（はじめに送った金額は ${yen(sup.supAmount)}円）。</p>` : ""}
       <p class="hint">金額がちがっていたら、よつば建設工業に電話してください。</p></div>`;
+}
+
+/* ---------- 金額の欄（12/24 野村さん「重さなどを入力すれば、もう単価が出るように」） ---------- */
+const norm = t => String(t || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+const isKg = u => ["kg", "キロ"].includes(norm(u));
+/** 品物ごとの前回の ¥/kg（この材料屋あての、いままでの納品書の明細から。重さと ¥/kg が両方ある行だけ）
+ *  → { 品物id: { perKg, date, spec, same } }。same＝まったく同じ品物。ちがえば、同じ種類・同じ材質でいちばん新しいもの */
+function kiloHints(orders, o) {
+  const rows = [];
+  for (const x of orders) {
+    if (isCx(x) || x.id === o.id) continue;
+    for (const [, s] of slipsOf(x)) for (const [lid, r] of Object.entries(s.rows || {}))
+      if (r && r.kg > 0 && r.perKg > 0) rows.push({ perKg: r.perKg, date: s.date || "", spec: r.spec || "", line: (x.lines || {})[lid] || {} });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  const mat = l => norm((l.vals || {}).材質), out = {};
+  for (const [lid, l] of Object.entries(o.lines || {})) {
+    const me = norm(l.spec + (l.note || "")), eq = rows.find(r => norm(r.spec) === me);
+    const near = eq || (l.key && mat(l) ? rows.find(r => r.line.key === l.key && mat(r.line) === mat(l)) : null);
+    if (near) out[lid] = { perKg: near.perKg, date: near.date, spec: near.spec, same: !!eq };
+  }
+  return out;
+}
+const cell = (r, k) => r.querySelector(`[data-s="${k}"]`);
+/** 開いた注文の金額の欄をととのえる：前回の ¥/kg・入れかけの字・ボタンの金額 */
+function setupPrice(w, box, o, u, hints) {
+  const go = w.querySelector("[data-go]"), first = o.supState === "accepted";
+  const label = () => { const t = toPrice(cell(box, "total").value); go.textContent = first ? (t == null ? "届けました" : `届けました（${yen(t)}円を送る）`) : t == null ? "この金額を送る" : `${yen(t)}円を送る`; };
+  const hint = box.querySelector(".arows + .hint");
+  if (hint) hint.textContent = "重さ（Kg）と ¥/kg を入れると、単価と金額が自動で出ます。単価だけ、合計だけでも入れられます。";
+  if (first) box.querySelector(".atotal .req")?.remove();   // 金額はあとでもよい
+  wireSlipForm(box, () => { u.dirty = true; label(); });
+  box.querySelectorAll(".arow[data-lid]").forEach(r => {
+    const l = (o.lines || {})[r.dataset.lid] || {}, h = hints[r.dataset.lid], kg = cell(r, "kg"), pk = cell(r, "perKg");
+    if (cell(r, "price").value || l.azkQty > 0) return;   // 見積の単価がある・預かりの分は、そのまま
+    if (isKg(l.unit)) { kg.value = fmtQty(l.qty); kg.dataset.auto = "1"; }
+    if (h) {
+      const when = h.date ? `${Number(h.date.slice(5, 7))}/${Number(h.date.slice(8))} の` : "前の";
+      const n = document.createElement("span");
+      n.className = "hint a-kilo";
+      if (h.same) { pk.value = String(h.perKg); pk.dataset.auto = "1"; n.textContent = `¥/kg は、前回（${when}納品書）の値段を入れてあります。ちがえば直してください。`; }
+      else {
+        n.textContent = `前回：${h.spec}（${when}納品書）　`;
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "linkbtn"; b.textContent = `¥${yen(h.perKg)}/kg を使う`;
+        b.addEventListener("click", () => { pk.value = String(h.perKg); pk.dispatchEvent(new Event("input", { bubbles: true })); kg.focus(); });
+        n.append(b);
+      }
+      r.querySelector(".a-spec").append(n);
+    }
+    if (kg.value && pk.value) calcSlipForm(box, kg);
+  });
+  box.addEventListener("input", e => { delete e.target.dataset.auto; });
+  if (u.raw) {   // 入れかけの字をもどす
+    for (const [lid, x] of Object.entries(u.raw.rows)) {
+      const r = box.querySelector(`.arow[data-lid="${CSS.escape(lid)}"]`);
+      if (r) for (const k of ["kg", "perKg", "price"]) { cell(r, k).value = x[k]; if (x.auto.includes(k)) cell(r, k).dataset.auto = "1"; else delete cell(r, k).dataset.auto; }
+    }
+    const t = cell(box, "total");
+    if (u.raw.manual) { t.value = u.raw.total; t.dataset.manual = "1"; }
+    cell(box, "no").value = u.raw.no; cell(box, "date").value = u.raw.date;
+    calcSlipForm(box);
+  }
+  label();
+}
+/** 画面をかきなおす・閉じる前に、入れかけの字をとっておく */
+function grabPrice(u) {
+  const box = document.querySelector("#supOrderWrap [data-slipform]");
+  if (!u || !u.dirty || !box) return;
+  const t = cell(box, "total"), rows = {};
+  box.querySelectorAll(".arow[data-lid]").forEach(r => { rows[r.dataset.lid] = { kg: cell(r, "kg").value, perKg: cell(r, "perKg").value, price: cell(r, "price").value, auto: ["kg", "perKg"].filter(k => cell(r, k).dataset.auto) }; });
+  u.raw = { rows, total: t.value, manual: !!t.dataset.manual, no: cell(box, "no").value, date: cell(box, "date").value };
+}
+/** 欄を読む → {}（何も入れていない＝金額はあとで）・{ slip }・{ err, focus } */
+function readPrice(box, o) {
+  const rs = [...box.querySelectorAll(".arow[data-lid]")];
+  // 先に入れておいた字（¥/kg・注文の単位が kg の重さ）だけで、もう片方が空なら、入れていないのと同じ
+  const idle = rs.flatMap(r => [[cell(r, "perKg"), cell(r, "kg")], [cell(r, "kg"), cell(r, "perKg")]]).filter(([a, b]) => a.dataset.auto && !b.value.trim()).map(([a]) => a);
+  const keep = idle.map(i => i.value);
+  idle.forEach(i => { i.value = ""; });
+  try {
+    const typed = rs.some(r => ["kg", "perKg", "price"].some(k => cell(r, k).value.trim())), total = cell(box, "total");
+    if (!typed && !total.value.trim()) return {};
+    for (const r of rs) {   // 重さか ¥/kg の片方だけ
+      const kg = cell(r, "kg"), pk = cell(r, "perKg");
+      if (!cell(r, "amount").textContent.trim() && !total.dataset.manual && !!kg.value.trim() !== !!pk.value.trim())
+        return { err: kg.value.trim() ? "¥/kg も入れてください（単価が自動で出ます）" : "重さ（Kg）も入れてください（単価が自動で出ます）", focus: kg.value.trim() ? pk : kg };
+    }
+    const x = readSlipForm(box, o);
+    if (x.err) return x;
+    // 金額のない品物がのこっている（合計を手で入れたときは、合計だけでよい）
+    const miss = total.dataset.manual ? null : rs.find(r => !x.slip.rows[r.dataset.lid]);
+    if (miss) return { err: `金額がまだの品物があります：${(o.lines[miss.dataset.lid] || {}).spec || ""}（0円なら、単価に 0 を入れてください）`, focus: cell(miss, "kg") };
+    return x;
+  } finally { idle.forEach((i, n) => { i.value = keep[n]; }); }
 }
 
 /** 注文の中身（右から出る） */
@@ -467,6 +566,7 @@ function orderHTML(o, u) {
         <h2 id="panelTitle" class="mt6">${hv(o, "chuban")}</h2>
         <div class="kouji"><span class="kenmei">${hv(o, "kenmei", v => zenkana(v || ""))}</span></div></div>
         <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
+      ${hasPaper(o) ? '<button type="button" class="btn full" data-act="paper">注文書を見る（PDF・印刷）</button>' : ""}
       ${actHTML(o, u)}
       <div class="block"><h3>品名・数量</h3><ul class="g-lines">${Object.entries(o.lines || {}).map(([lid, l]) => { const p = prevOf(o).lines[lid]; return `<li${p ? ' class="chg-line"' : ""}>${lineHTML(l, p)}${isCx(o) ? "" : azLineHTML(l)}${photosHTML(o, lid, l)}</li>`; }).join("")}</ul>
         ${photos && !isCx(o) ? '<p class="hint">写真を押すと、大きく見られます。</p>' : ""}</div>

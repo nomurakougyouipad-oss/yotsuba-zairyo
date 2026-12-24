@@ -9,10 +9,10 @@
 import { esc } from "./common.js";
 import { orderText, companyLines, lineOrderNote, kibouOrder } from "./chumon.js";
 
-const today = () => { const d = new Date(); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
+const today = (d = new Date()) => { return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 
 /** 注文書の HTML（印刷用の1ページ） */
-export function faxHTML(o, sup, info = {}, { mail = false } = {}) {
+export function faxHTML(o, sup, info = {}, { mail = false, day } = {}) {   // day＝紙の日付（なければ今日。材料屋のアプリは送った日。12/24）
   const body = orderText(o, info);
   const foot = companyLines(info.company);
   const note = lineOrderNote(o);
@@ -32,7 +32,7 @@ export function faxHTML(o, sup, info = {}, { mail = false } = {}) {
   @media screen { body { padding: 14mm 16mm; } }
 </style></head><body><div class="sheet">
   <div class="title">注文書</div>
-  <div class="meta"><span>${esc(today())}</span><span>${to}</span></div>
+  <div class="meta"><span>${esc(today(day))}</span><span>${to}</span></div>
   ${note ? `<div class="note">${esc(note)}</div>` : ""}
   <pre class="body">${esc(body)}</pre>
   ${foot.length ? `<div class="foot">${foot.map(esc).join("<br>")}</div>` : ""}
