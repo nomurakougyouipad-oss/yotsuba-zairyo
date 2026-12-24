@@ -1,11 +1,12 @@
 {
- "v": "e70f158fda",
+ "v": "b2868dede3",
  "files": [
   "js/ai-kurabe.js",
   "js/azukari.js",
   "js/backup.js",
   "js/basho.js",
   "js/chumon.js",
+  "js/chumonsho.js",
   "js/common.js",
   "js/fairu.js",
   "js/fax.js",
