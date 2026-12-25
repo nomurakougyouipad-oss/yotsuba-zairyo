@@ -122,6 +122,7 @@ h1{margin:0;font-size:20px;font-weight:800;letter-spacing:.04em;line-height:1.2}
 .dev-name .muted,.dev-name .hint{font-size:13px;margin:0}
 .kiki{font-size:13px;font-weight:700;color:var(--muted);margin-left:6px}
 .devs .kask{flex:1 1 100%}
+.dev-zk{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px;font-size:13px}   /* 端末ごとの工場（12/25） */
 .codeform{display:flex;flex-direction:column;gap:10px;max-width:420px}
 .codeform .btn{align-self:flex-start}
 .staff .nm{font-weight:700;font-size:16px;min-width:0;overflow-wrap:anywhere}
@@ -1103,6 +1104,23 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .zk-search{flex:1 1 220px;width:auto}
 .zk-seg button{min-height:44px}
+/* 工場の切りかえ（12/25 野村さん。在庫のアプリ・事務所の台帳・現場の見るだけの画面）・現場でさがしたときの工場の名前・鋼材とパイプの長さと本数 */
+.zk-place{margin:0 0 10px}
+.zk-place button{flex:1 1 0;min-height:50px;font-size:16px;line-height:1.2}
+.zk-place button small{display:block;font-size:11px;font-weight:700;color:var(--muted)}
+.zv-pl+.zv-pl{margin-top:22px}
+.zv-pl+.zv-pl .zk-all{display:none}
+.zv-ph{margin:0 0 6px;padding:6px 10px;border-radius:8px;background:var(--surface2);font-size:16px;font-weight:800}
+.lens{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.lens li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface)}
+.lens label{display:flex;align-items:center;gap:6px;font-weight:700}
+.lens .inp{width:5.2em;min-height:48px;font-size:20px;text-align:right}
+.lens label+label .inp{width:3.6em}
+.lens .hint{flex:1 1 100%}
+.lens li:only-child [data-lendel]{display:none}
+.lens [data-lendel]{margin-left:auto}
+.lens .hint:empty{display:none}
+.lens-box>.btn{align-self:flex-start}
 .btn.zk-big{width:100%;min-height:54px;font-size:17px}
 .zkl li{padding:0;gap:0;overflow:hidden}
 .zk-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;min-height:58px;padding:10px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}

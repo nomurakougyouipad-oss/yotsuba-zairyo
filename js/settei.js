@@ -14,7 +14,7 @@ import { SHOPS } from "./shashin.js";
 import { normCatalog, buildSpec, rowDef, dropHidden, chipHint, TEE_RT } from "./tanomu.js";
 import { isLineOrder, shimeOf, shimeText } from "./chumon.js";
 import { FB_CALC, FB_WARN, fbMats } from "./flange.js";
-import { ZK_PLACE } from "./zaiko.js";
+import { ZK_PLACE, ZK_FACTORIES, PLACE_NAME as ZK_PNAME } from "./zaiko.js";
 
 const TABS = [["sup", "材料屋"], ["kaisha", "注番の会社"], ["staff", "注文する人"], ["place", "届け先"], ["catalog", "品物一覧"], ["dev", "登録した端末"], ["memo", "覚えた当て方"], ["notify", "通知"], ["company", "会社・注文書"], ["backup", "バックアップ"], ["ai", "AI"]];
 const TAB_KEY = "yotsuba-zairyo-settab";
@@ -35,7 +35,8 @@ const PATH = {
   info: "zairyo/officeInfo",      // 会社の名前・住所など・決まり文句・注文する人の電話番号（事務所だけ読める。注文の文・FAX。10/14）
   supAccess: "zairyo/supAccess",  // 材料屋のアプリの専用リンクの鍵（2回目。事務所だけ読める。書くのはサーバーのプログラム）
   year: "common/chubanYear",      // 注番の年（2けた）。12/20〜25 ごろに事務所が切りかえる（日付からは決めない）
-  zkw: `zairyo/zaiko/${ZK_PLACE}/watch`,   // 工場の在庫の係の端末（このパソコンが係か。読むだけ。足すのはサーバーのプログラム zairyoZaikoKeeper。12/17）
+  zkw: `zairyo/zaiko/${ZK_PLACE}/watch`,   // 工場の在庫の係の端末（伊予工場。このパソコンが係か・登録した端末の工場。読むだけ。足すのはサーバーのプログラム zairyoZaikoKeeper。12/17）
+  zkw1: "zairyo/zaiko/p1/watch",   // 松前工場の係の端末（12/25）
 };
 const S = {};                 // データベースの中身（読みこむまでは undefined）
 let tab = "sup", body = null, waiting = false;
@@ -828,7 +829,7 @@ function devHTML() {
       <div class="block"><h3>${title}（${xs.length}台）</h3>
         ${xs.length ? `<ul class="devs">${xs.map(([uid, d]) => devRow(uid, d, uid === meUid)).join("")}</ul>` : '<p class="muted">まだありません。</p>'}
         ${twice ? `<p class="hint">同じ名前が2つ以上あるときは、登録した日時で見分けてください。使わなくなった${role === "genba" ? "スマホ" : "端末"}は消します。${role === "genba" ? "iPhone では、Safari とホーム画面の「よつば資材便」が、別々の端末として登録されます。" : ""}</p>` : ""}
-        ${role === "zaiko" ? '<p class="hint">在庫のアプリ（資材便 在庫）を、在庫の合言葉で登録した端末です。消すと、在庫の係からもはずれます。</p>' : ""}
+        ${role === "zaiko" ? `<p class="hint">在庫のアプリ（資材便 在庫）を、在庫の合言葉で登録した端末です。登録しただけでは見るだけで、工場をえらぶと、その工場の在庫を入れる・出す・数を直すができます。消すと、在庫も見られなくなります。${zkMine().length ? "" : "工場をえらべるのは、在庫の係のパソコン（野村さん）だけです。"}</p>` : ""}
         ${role === "ogawa" ? '<p class="hint">小川P請求（小川ポンプ請求アプリ）で「資材便とつなぐ」をした端末です。読めるのは、小川ポンプの工事の材料費の合計だけです（注文・材料屋・単価は読めません）。消すと、その端末の小川P請求に材料費が出なくなります。</p>' : ""}
       </div>`;
   };
@@ -848,12 +849,36 @@ function devHTML() {
    係でないパソコンは台帳を開けない（係にする合言葉の欄は台帳のいちばん下にある）ので、係にする入り口をここにも置く。
    たしかめて係に足すのはサーバーのプログラム（zairyoZaikoKeeper。台帳と同じ）。係からはずすのは台帳のいちばん下 */
 let zkkBusy = false, zkkErr = "";
+const zkWatchOf = p => (p === ZK_PLACE ? S.zkw : S.zkw1) || {};
+/** その端末がさわれる工場（在庫の係の工場。12/25） */
+const zkPlacesOf = uid => ZK_FACTORIES.filter(p => uid && zkWatchOf(p)[uid]);
+const zkMine = () => zkPlacesOf(auth.currentUser ? auth.currentUser.uid : "");
+/* 端末ごとの工場（12/25 野村さん）：伊予工場／松前工場／両方。在庫のアプリの端末と、もう在庫の係の事務所の端末に出す。
+   えらべるのは在庫の係のパソコン（野村さん）だけ。書くのはサーバーのプログラム（zairyoZaikoKeeper の place） */
+let zkpBusy = "";
+function zkPlaceHTML(uid, d, me) {
+  const cur = zkPlacesOf(uid), app = d.role === "zaiko";
+  if (!app && !(d.role === "office" && cur.length)) return "";
+  const key = cur.join(","), all = ZK_FACTORIES.join(","), now = key === all ? "両方の工場" : cur.map(p => ZK_PNAME[p]).join("・") || "見るだけ";
+  if (!zkMine().length) return `<span class="dev-zk"><b>在庫：</b>${esc(now)}</span>`;
+  const opt = [...ZK_FACTORIES.map(p => [p, ZK_PNAME[p]]), [all, "両方"], ...(me ? [] : [["", "見るだけ"]])];
+  return `<span class="dev-zk"><b>在庫で入れる・出すができる工場：</b><span class="pick" role="group" aria-label="${esc(d.name || "")}の工場">${opt.map(([v, label]) => `<button type="button" data-zkpl="${esc(uid)}" data-v="${esc(v)}" aria-pressed="${v === key}"${zkpBusy === uid ? " disabled" : ""}>${esc(label)}</button>`).join("")}</span></span>`;
+}
+async function zkSetPlace(uid, v) {
+  const places = v ? v.split(",") : [], d = (S.dev || {})[uid] || {};
+  if (zkpBusy || zkPlacesOf(uid).join(",") === v) return;
+  zkpBusy = uid; draw(true);
+  try {
+    await call("zairyoZaikoKeeper")({ action: "place", uid, places });
+    toast(`${d.name || "端末"}（${d.kiki || "在庫"}）：${places.length === ZK_FACTORIES.length ? "両方の工場" : places.length ? ZK_PNAME[places[0]] : "見るだけ"} にしました`);
+  } finally { zkpBusy = ""; draw(true); }
+}
 function zkKeeperHTML() {
   if (!S.zkw) return "";
-  const uid = auth.currentUser ? auth.currentUser.uid : "", on = !!(uid && S.zkw[uid]);
+  const on = zkMine().length > 0;
   return `
     <div class="block"><h3>工場の在庫の係（このパソコン）</h3>
-      ${on ? `<p class="ok-note">このパソコンは在庫の係です。上の「工場の在庫」のボタンが出ます。</p>
+      ${on ? `<p class="ok-note">このパソコンは在庫の係です（${zkMine().map(p => esc(ZK_PNAME[p])).join("・")}）。上の「工場の在庫」のボタンが出ます。</p>
         <p class="hint">係からはずすのは、「工場の在庫」のいちばん下（在庫の係・この端末の設定）でできます。</p>`
       : `<p class="muted">このパソコンは在庫の係ではないので、「工場の在庫」のボタンは出ません（注文の画面の「工場に在庫あり」「在庫から出す」は使えます）。在庫の係にするには、在庫の合言葉を入れてください（野村さんが知っています）。</p>
         <div class="field"><span class="lab">在庫の合言葉</span><input id="zkkCode" class="inp" type="password" autocomplete="off"></div>
@@ -890,7 +915,8 @@ function devRow(uid, d, me) {
       <span class="dev-name"><span><b>${d.role === "sup" ? esc(d.supName || "材料屋") + "・" : ""}${esc(d.name || "（名前なし）")}</b>${d.kiki ? ` <span class="kiki">${esc(d.kiki)}</span>` : ""}</span>
         ${me ? '<span><span class="tag">いま使っているこのパソコン</span></span>' : ""}
         <span class="muted">登録 ${d.registeredAt ? when(d.registeredAt) : "—"}</span>
-        <span class="${old ? "hint warn" : "muted"}">最後に開いた ${d.seenAt ? lastOpen(d.seenAt) : "（まだ記録なし）"}${old ? `・${OLD_DAYS}日以上使っていません` : ""}</span></span>
+        <span class="${old ? "hint warn" : "muted"}">最後に開いた ${d.seenAt ? lastOpen(d.seenAt) : "（まだ記録なし）"}${old ? `・${OLD_DAYS}日以上使っていません` : ""}</span>
+        ${zkPlaceHTML(uid, d, me)}</span>
       ${me ? '<span class="muted">ここからは消せません</span>'
         : ask === k ? `<span class="kask">本当に消しますか？ ${d.role === "ogawa" ? "この端末の小川P請求に、材料費が出なくなります。もう一度つなぐときは、小川P請求の合言葉で登録しなおします。" : "この端末では、よつば資材便が使えなくなります。もう一度使うときは、合言葉で登録しなおします。"}
           <span class="row"><button type="button" class="btn danger" data-devdelyes="${esc(uid)}">消す</button><button type="button" class="btn" data-askno>やめる</button></span></span>`
@@ -1095,6 +1121,7 @@ async function onClick(e) {
   if ("ogawa" in d) return ogawaRebuild();
   if ("kjcopy" in d) return koujiRebuild();   // data-kouji は事務所の画面の工事のカードで使っているので、べつの名前
   if ("zkcopy" in d) return zaikoCopyRebuild();   // 工場の在庫の写し（12/10）
+  if ("zkpl" in d) return zkSetPlace(d.zkpl, d.v);   // 端末ごとの工場（12/25）
   if ("zkjoin" in d) return zkJoin();   // このパソコンを在庫の係にする（12/17）
   if ("aiping" in d) return pingAi();
   if ("pushon" in d) return pushDo("on");

@@ -11,6 +11,7 @@
 //   金額・単価・材料屋の名前は、だれの分でも出さない（アプリで送った自分の分の金額は、今までどおり「送ったもの」）。写しはタブを開いたときに読みはじめる
 // - 工場の在庫（12/10 野村さん【2】案A）：いちばん上の「ネットでさがす」の横に「🏭 工場の在庫」。押すと、工場の在庫を見るだけの画面（「← 戻る」でもどる）。
 //   読むのはサーバーが作る写し /zairyo/export/zaiko/{工場} だけ（functions/zaikomiru.js。品物・数・単位・棚だけ。単価・金額・買った注番・記録・工事の余りは入っていない）。
+//   12/25 野村さん：伊予工場と松前工場。見せている工場が2つなら、上のボタンで切りかえる。さがすと両方の工場から（工場の名前つき）。
 //   在庫の係が在庫のアプリの ⚙ で「職人さんに見せる」をオンにしているときだけ、ボタンが出る（オフのときは写しがない）。ふだんは写しの品物の数 n だけを見ていて、画面を開いたときに中身を読みはじめる
 import { ref, onValue, push, update, query, orderByChild, equalTo, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { db, auth } from "./firebase.js";
@@ -23,7 +24,7 @@ import { yen, linePrice, priceText, reqMoney, deliverPlan, lineStates, waitText 
 import { attachHTML, fillPhotos, deletePhoto, openWebSearch } from "./shashin.js";
 import { initNav, go as navGo, back as navBack, peek as navPeek } from "./modoru.js";
 import { wirePlaceHint } from "./basho.js";
-import { ZK_PLACE, zvHTML, zvListHTML, zvTabsHTML, zvAtText, zvClick } from "./zaiko.js";
+import { ZK_FACTORIES, zvHTML, zvListHTML, zvTabsHTML, zvAtText, zvClick } from "./zaiko.js";
 
 const CAT_KEY = "yotsuba-zairyo-cat";   // さいごに見た種類（この端末だけ）
 const byOrder = ([, a], [, b]) => (a.order ?? 999) - (b.order ?? 999);
@@ -124,12 +125,13 @@ export function startGenbaApp(main, me) {
     orders: [],   // 自分の依頼から事務所が作った注文
     kj: null,     // 工事で見るの写し {注番: 写し}（タブを開いたときに読みはじめる。読めないときは {} と kjErr）
     kjErr: "",
-    zv: undefined,   // 工場の在庫の写し（画面を開いたときに読みはじめる。undefined＝まだ・null＝見せていない）
+    zv: {},   // 工場の在庫の写し { 工場: 写し }（画面を開いたときに読みはじめる。undefined＝まだ・null＝見せていない）
     zvErr: "",
   };
-  // 工場の在庫（12/10）：zvOn＝写しがある（職人さんに見せる がオン）・zvUi＝見るだけの画面の、種類のタブ・まとめた行・さがす字・品物順／棚ごと
-  let zvOn = false, zvWatching = false;
-  const zvUi = { tab: "", grp: "", q: "", view: "name" };
+  // 工場の在庫（12/10）：zvOn＝写しがある工場（職人さんに見せる がオン）・zvUi＝見るだけの画面の、工場・種類のタブ・まとめた行・さがす字・品物順／棚ごと
+  const zvOn = new Set();
+  let zvWatching = false;
+  const zvUi = { place: "", tab: "", grp: "", q: "", view: "name" };
   // 工事で見る：kjCb＝開いている工事（"" なら工事をえらぶ画面）・kjQ＝工事をさがす字・kjOwner＝担当でしぼる・kjF＝全部／まだ／届いた・kjJq＝工事の中でさがす字
   let kjCb = "", kjQ = "", kjOwner = "", kjF = "all", kjJq = "", kjMore = false, kjWatching = false;
   const ordersFor = reqId => st.orders.filter(o => o.reqId === reqId);
@@ -452,34 +454,36 @@ export function startGenbaApp(main, me) {
   /** 上の「🏭 工場の在庫」：写しがあるとき（職人さんに見せる がオン）だけ出す */
   function paintZvBtn() {
     const b = $("#zvBtn", main), g = $("#gTools", main);
-    if (b) b.hidden = !zvOn;
-    if (g) g.classList.toggle("two", zvOn);
+    if (b) b.hidden = !zvOn.size;
+    if (g) g.classList.toggle("two", zvOn.size > 0);
   }
   // ふだんは写しの品物の数（n）だけを見る（オフのときは写しがなく、ない）
-  onValue(ref(db, `zairyo/export/zaiko/${ZK_PLACE}/n`), s => { zvOn = s.exists(); paintZvBtn(); }, () => { zvOn = false; paintZvBtn(); });
+  for (const p of ZK_FACTORIES) onValue(ref(db, `zairyo/export/zaiko/${p}/n`), s => { if (s.exists()) zvOn.add(p); else zvOn.delete(p); paintZvBtn(); }, () => { zvOn.delete(p); paintZvBtn(); });
   function watchZv() {
     if (zvWatching) return;
     zvWatching = true;
-    onValue(ref(db, `zairyo/export/zaiko/${ZK_PLACE}`), s => { st.zv = s.val(); st.zvErr = ""; if (st.tab === "zaiko") zvRedraw(); },
-      ex => { st.zv = null; st.zvErr = errorText(ex); if (st.tab === "zaiko") zvRedraw(); });
+    for (const p of ZK_FACTORIES) onValue(ref(db, `zairyo/export/zaiko/${p}`), s => { const was = !!st.zv[p]; st.zv[p] = s.val(); st.zvErr = ""; if (st.tab === "zaiko") zvRedraw(was !== !!st.zv[p]); },
+      ex => { st.zv[p] = null; st.zvErr = errorText(ex); if (st.tab === "zaiko") zvRedraw(true); });
   }
+  const zvAny = () => ZK_FACTORIES.some(p => st.zv[p]);
   function zvBodyHTML() {
-    if (st.zv === undefined) return `<p class="muted">読んでいます…</p>`;
-    if (st.zvErr) return `<p class="err">工場の在庫を読めませんでした（${esc(st.zvErr)}）</p>`;
-    if (!st.zv) return `<div class="block"><h3>工場の在庫</h3><p>今は、工場の在庫を見られません（在庫の係が「職人さんに見せる」をオフにしています）。</p>
+    if (ZK_FACTORIES.some(p => st.zv[p] === undefined)) return `<p class="muted">読んでいます…</p>`;
+    if (!zvAny() && st.zvErr) return `<p class="err">工場の在庫を読めませんでした（${esc(st.zvErr)}）</p>`;
+    if (!zvAny()) return `<div class="block"><h3>工場の在庫</h3><p>今は、工場の在庫を見られません（在庫の係が「職人さんに見せる」をオフにしています）。</p>
       <div class="row"><button type="button" class="btn" data-gtab="tanomu">たのむ にもどる</button></div></div>`;
     return zvHTML(st.zv, st.catalog, zvUi);
   }
   /** さがす字を打ったとき・データが変わったとき：一覧とタブと「さいごに変わった」だけかきなおす（さがす欄から出ないように） */
   function paintZv() {
     const L = $("#zvList", body);
-    if (!L || !st.zv) return draw();
+    if (!L || !zvAny()) return draw();
     L.innerHTML = zvListHTML(st.zv, st.catalog, zvUi);
     const T = $("#zvTabs", body); if (T) T.innerHTML = zvTabsHTML(st.zv, st.catalog, zvUi);
-    const A = $("#zvAt", body); if (A) A.textContent = zvAtText(st.zv);
+    const A = $("#zvAt", body); if (A) A.textContent = zvAtText(st.zv, zvUi);
+    main.querySelectorAll('.zk-place [data-zk="place"]').forEach(b => { const n = b.querySelector("small"); if (n) n.textContent = `${Object.keys((st.zv[b.dataset.v] || {}).items || {}).length}種類`; });
   }
   /** データが変わったとき：見ていた品物・まとめた行を同じ高さにのこす */
-  const zvRedraw = () => keepPlace(body, "[data-zvi],[data-g]", paintZv);
+  const zvRedraw = (all = false) => (all ? draw() : keepPlace(body, "[data-zvi],[data-g]", paintZv));   // all＝見せている工場がふえた・へった（12/25）
   // 見るだけの画面の中で押したとき（種類のタブ・まとめた行・品物順／棚ごと）
   body.addEventListener("click", e => {
     if (st.tab !== "zaiko") return;

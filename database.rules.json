@@ -159,7 +159,7 @@
       "zaiko": {
         ".read": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office'",
         "$place": {
-          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",
+          ".read": "auth != null && auth.token.zr_role == 'zaiko' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'zaiko'",
           ".validate": "$place.length <= 20",
           "kotei": {
             ".write": "auth != null && auth.token.zr_role == 'office' && root.child('zairyo/devices/' + auth.uid + '/role').val() == 'office' && root.child('zairyo/zaiko/' + $place + '/watch/' + auth.uid).exists()",

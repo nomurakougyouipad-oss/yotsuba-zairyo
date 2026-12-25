@@ -36,7 +36,7 @@ initializeApp();
 const KINDS = { genba: "genba", office: "office", zaiko: "zaiko", ogawa: "ogawa" };   // zaiko＝在庫のアプリの端末（12/5 野村さん 案A。合言葉は在庫の合言葉）・ogawa＝小川P請求の端末（12/8。材料費の合計を読むだけ。合言葉は tools/set-code.mjs の 4）
 const CODE_KINDS = { genba: "genba", office: "office" };            // ⚙ 設定から変えられる合言葉（在庫の合言葉は、在庫の係が zairyoZaikoKeeper の change で変える。小川P請求の合言葉はターミナルで）
 const ROLE_NAME = { genba: "現場のスマホ", office: "事務所のパソコン", zaiko: "在庫のアプリ（資材便 在庫）", sup: "材料屋のアプリ", ogawa: "小川P請求" };
-const ZAIKO_HOME = "p2";   // 在庫のアプリの端末は、登録したら伊予工場の在庫の係になる（いまは伊予工場だけ）
+const ZAIKO_FACTORIES = ["p1", "p2"];   // 在庫のアプリの工場（p1＝松前工場・p2＝伊予工場。12/25）。端末がさわれる工場は、野村さんが ⚙「登録した端末」でえらぶ（zairyoZaikoKeeper の place）
 const ZAIKO_PLACES = ["p1", "p2", "p3"];   // 端末を消すときに、係の一覧からもはずす場所
 const NAME_MAX = 20;
 const KIKI_MAX = 40;   // 機種（例 iPhone・ホーム画面）。ページが調べて送ってくる。見分けるためだけに使う
@@ -101,7 +101,8 @@ async function checkSwitch(uid, kind) {
 
 /** 端末を登録する。data = { kind: "genba" | "office" | "zaiko" | "ogawa", code, name? }
  *  小川P請求（ogawa・12/8）：合言葉は /config/codes/ogawa。読めるのは /zairyo/export/ogawa だけ（ルール）。資材便のほかの役割の端末とは入れかえない（checkSwitch）
- *  在庫のアプリ（zaiko・12/5）：合言葉は在庫の合言葉（/config/codes/zaiko）。登録したら、そのまま伊予工場の在庫の係（watch）にする
+ *  在庫のアプリ（zaiko・12/5）：合言葉は在庫の合言葉（/config/codes/zaiko）。
+ *  12/25 野村さん：登録しただけでは見るだけ（どの工場の在庫の係 watch にも入れない）。野村さんが ⚙「登録した端末」で 伊予工場／松前工場／両方 をえらぶと、その工場の分を入れる・出すができる
  *  現場：name がないときは、合言葉が合っているかだけ見て、注文する人の一覧を返す（まだ登録しない）
  *  材料屋（2回目）：data = { kind: "sup", key（専用リンクの鍵）, code（その材料屋の合言葉）, name（だれの端末か）}
  *  返り値：{ needName: true, staff: [名前…] } または { role, name }（材料屋は supName も） */
@@ -141,8 +142,11 @@ export const zairyoRegisterDevice = onCall({ invoker: "public" }, async request 
   await db().ref(`zairyo/devices/${uid}`).set({
     role: kind, name, registeredAt: ServerValue.TIMESTAMP, seenAt: ServerValue.TIMESTAMP, ...(kiki ? { kiki } : {}),
   });
-  if (kind === "zaiko") {   // 在庫の合言葉が合ったので、そのまま在庫の係にする（zairyoZaikoKeeper の join と同じ形。依頼の通知はもともと届かない）
-    await db().ref(`zairyo/zaiko/${ZAIKO_HOME}/watch/${uid}`).set({ name: name.slice(0, 60), at: ServerValue.TIMESTAMP, noIrai: true, ...(kiki ? { kiki } : {}) });
+  if (kind === "zaiko") {   // 新しい端末は見るだけ（12/25）。前に工場をえらんである端末が登録しなおしたときは、工場はそのままで、係の一覧の名前と機種だけ合わせる
+    for (const p of ZAIKO_FACTORIES) {
+      const w = db().ref(`zairyo/zaiko/${p}/watch/${uid}`);
+      if ((await w.get()).exists()) await w.update({ name: name.slice(0, 60), ...(kiki ? { kiki } : {}) });
+    }
   }
   await db().ref(`config/tries/uid/${uid}`).remove();
   return { role: kind, name };
@@ -244,19 +248,53 @@ export const zairyoChangeCode = onCall({ invoker: "public" }, async request => {
    在庫の合言葉（野村さんだけが知っている）を入れた事務所の端末だけが「在庫の係」になる。
    係の一覧 /zairyo/zaiko/{場所}/watch はサーバーだけが足す（ルールで、端末からは足せない。自分をはずすのと noIrai だけは端末から）。
    在庫の合言葉は /config/codes/zaiko（はじめは持ち主がターミナルで決める：node tools/set-code.mjs の 3。アプリの ⚙ 設定からは決められない）
-   data = { action: "join" | "remove" | "change", place, code?, newCode?, uid? }
-   12/5 案A：在庫のアプリの端末（zr_role zaiko）も呼べる（係からはずされたら join でもどる・なくしたスマホを remove・change）
-   - join：合言葉が合えば、この端末を係にする（まちがいは登録の合言葉と同じく数えて止める）
+   data = { action: "join" | "remove" | "change" | "place", place, code?, newCode?, uid?, places? }
+   12/5 案A：在庫のアプリの端末（zr_role zaiko）も呼べる（なくしたスマホを remove・change）
+   - join：合言葉が合えば、この端末を係にする（まちがいは登録の合言葉と同じく数えて止める）。12/25：事務所の端末だけ（在庫のアプリの端末は、合言葉では係にならない。野村さんがえらぶ）
    - remove：係の端末が、係の端末をはずす（なくしたスマホなど。自分でもよい）
-   - change：係の端末が、今の合言葉を入れて、新しい合言葉にする（もう係の端末は、そのまま） */
+   - change：係の端末が、今の合言葉を入れて、新しい合言葉にする（もう係の端末は、そのまま）
+     remove・change は、在庫のアプリの端末では「両方」の端末（野村さん）だけ（12/25：片方の工場の人が、ほかの人をはずしたり、合言葉を変えたりしないように）
+   - place（12/25 野村さん）：その端末がさわれる工場を決める。data = { action: "place", uid, places: ["p1"・"p2" のうち、入れる工場。[] なら見るだけ] }
+     できるのは、在庫の係の事務所の端末（野村さんのパソコン）だけ。相手は、在庫のアプリの端末と、もう係の事務所の端末（事務員さんのパソコンを係にはできない。係にするのは join）。
+     前からの係の印（noIrai＝依頼の通知を送らない）は、そのまま引きつぐ */
 const PLACE_RE = /^p[0-9]{1,3}$/;
 export const zairyoZaikoKeeper = onCall({ invoker: "public" }, async request => {
   const me = await requireRole(request, ["office", "zaiko"], "事務所のパソコンか、在庫のアプリだけができます");
   const data = request.data || {};
+  const isWatch = async (p, uid) => (await db().ref(`zairyo/zaiko/${p}/watch/${uid}`).get()).exists();
+  const goodUid = uid => !!uid && uid.length <= 128 && !/[.#$\[\]\/]/.test(uid);
+
+  if (data.action === "place") {
+    const uid = String(data.uid || ""), places = [...new Set(Array.isArray(data.places) ? data.places.map(String) : [])];
+    if (me.role !== "office" || !(await Promise.all(ZAIKO_FACTORIES.map(p => isWatch(p, me.uid)))).some(Boolean)) {
+      throw new HttpsError("permission-denied", "在庫の係の事務所のパソコン（野村さん）だけができます");
+    }
+    if (!goodUid(uid)) throw new HttpsError("invalid-argument", "端末がわかりません");
+    if (!Array.isArray(data.places) || places.some(p => !ZAIKO_FACTORIES.includes(p))) throw new HttpsError("invalid-argument", "工場がわかりません");
+    const d = (await db().ref(`zairyo/devices/${uid}`).get()).val();
+    if (!d) throw new HttpsError("not-found", "その端末は、もう消されています");
+    const cur = {};
+    for (const p of ZAIKO_FACTORIES) cur[p] = (await db().ref(`zairyo/zaiko/${p}/watch/${uid}`).get()).val();
+    const had = Object.values(cur).find(Boolean) || null;
+    if (d.role !== "zaiko" && !(d.role === "office" && had)) throw new HttpsError("failed-precondition", "工場をえらべるのは、在庫のアプリの端末と、在庫の係の事務所の端末だけです");
+    if (uid === me.uid && !places.length) throw new HttpsError("failed-precondition", "いま使っているこのパソコンは、見るだけにできません");
+    const kiki = String(d.kiki || "").slice(0, KIKI_MAX);
+    const fresh = { name: (String(d.name || "").trim() || "在庫").slice(0, 60), at: ServerValue.TIMESTAMP, noIrai: had ? had.noIrai === true : true, ...(kiki ? { kiki } : {}) };
+    const upd = {};
+    for (const p of ZAIKO_FACTORIES) {
+      if (places.includes(p)) { if (!cur[p]) upd[`zairyo/zaiko/${p}/watch/${uid}`] = fresh; }
+      else if (cur[p]) upd[`zairyo/zaiko/${p}/watch/${uid}`] = null;
+    }
+    if (Object.keys(upd).length) await db().ref().update(upd);
+    return { uid, places: ZAIKO_FACTORIES.filter(p => places.includes(p)) };
+  }
+
   const place = String(data.place || "");
   if (!PLACE_RE.test(place)) throw new HttpsError("invalid-argument", "場所がわかりません");
   const watchRef = db().ref(`zairyo/zaiko/${place}/watch`);
-  const isKeeper = async () => (await watchRef.child(me.uid).get()).exists();
+  /** 係の一覧・合言葉を変えてよい端末か：事務所の端末はその工場の係・在庫のアプリの端末は両方の工場の係（12/25） */
+  const isKeeper = async () => (me.role === "office" ? isWatch(place, me.uid) : (await Promise.all(ZAIKO_FACTORIES.map(p => isWatch(p, me.uid)))).every(Boolean));
+  const KEEPER_MSG = me.role === "office" ? "在庫の係の端末だけができます" : "両方の工場の係の端末（野村さん）だけができます";
   const saved = async () => {
     const s = (await db().ref("config/codes/zaiko").get()).val();
     if (!s) throw new HttpsError("failed-precondition", "在庫の合言葉が、まだ決まっていません（野村さんが決めます）");
@@ -264,6 +302,7 @@ export const zairyoZaikoKeeper = onCall({ invoker: "public" }, async request => 
   };
 
   if (data.action === "join") {
+    if (me.role !== "office") throw new HttpsError("failed-precondition", "在庫のアプリの端末は、野村さんが工場をえらぶと、入れる・出すができるようになります。野村さんに知らせてください");
     await checkLock(me.uid);
     if (!verifyCode(data.code, await saved())) {
       await countFail(me.uid);
@@ -276,14 +315,14 @@ export const zairyoZaikoKeeper = onCall({ invoker: "public" }, async request => 
     return { keeper: true };
   }
   if (data.action === "remove") {
-    if (!(await isKeeper())) throw new HttpsError("permission-denied", "在庫の係の端末だけができます");
+    if (!(await isKeeper())) throw new HttpsError("permission-denied", KEEPER_MSG);
     const uid = String(data.uid || "");
-    if (!uid || uid.length > 128 || /[.#$\[\]\/]/.test(uid)) throw new HttpsError("invalid-argument", "はずす端末がわかりません");
+    if (!goodUid(uid)) throw new HttpsError("invalid-argument", "はずす端末がわかりません");
     await watchRef.child(uid).remove();
     return { removed: uid };
   }
   if (data.action === "change") {
-    if (!(await isKeeper())) throw new HttpsError("permission-denied", "在庫の係の端末だけができます");
+    if (!(await isKeeper())) throw new HttpsError("permission-denied", KEEPER_MSG);
     await checkLock(me.uid);
     if (!verifyCode(data.code, await saved())) {
       await countFail(me.uid);

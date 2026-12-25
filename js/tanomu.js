@@ -74,6 +74,22 @@ export function buildSpec(it, vals) {
     .filter(Boolean).join(" ");
 }
 
+/* ---------- 鋼材・パイプの1本の長さ（12/25 野村さん。在庫のアプリで使う） ----------
+   在庫では、鋼材・パイプの「長さ」を mm の数で持つ（vals の 長さ "1200"。品名は「SS400 アングル L-6×50 1,200mm」）。定尺も長さ（定尺5.5m → 5500）。
+   注文の品物（現場・LINE）は今までどおり「定尺5.5m」のまま。くらべるとき（js/zaiko.js zkMatch）は lenMm で mm にそろえる */
+export const LEN_ROW = "長さ";
+const LEN_CATS = ["kouzai", "pipe"], LEN_MIN = 20, LEN_MAX = 30000;
+/** 長さと本数で入れる品物か（鋼材・パイプで、「長さ」の行があって、単位が本。鋼板・縞板＝大きさ、銅管＝巻 は入らない） */
+export const lenItem = it => !!it && LEN_CATS.includes(it.cat) && it.unit === "本" && (it.opts || []).some(o => o[0] === LEN_ROW);
+/** 長さの字 → mm の数（「定尺5.5m」→ 5500・「5500」「5,500mm」→ 5500）。読めなければ null */
+export function lenMm(v) {
+  const m = /^(?:定尺)?(\d+(?:\.\d+)?)(mm|m)?$/i.exec(String(v ?? "").normalize("NFKC").replace(/[,\s]/g, ""));
+  if (!m) return null;
+  const n = Math.round(Number(m[1]) * (String(m[2]).toLowerCase() === "m" ? 1000 : 1));
+  return n > 0 ? n : null;
+}
+export const mmText = n => `${Number(n).toLocaleString("ja-JP")}mm`;
+
 export const fmtQty = n => { const x = Number(n); return Number.isFinite(x) ? String(x) : String(n || ""); };
 /** 1行の書き方（例 "SUS304 六角ボルト M12×50(B,N)　×10組"） */
 export const lineText = l => l.spec + (l.note ? " " + l.note : "") + "　×" + fmtQty(l.qty) + l.unit;
@@ -119,11 +135,16 @@ const newUid = () => Date.now().toString(36) + Math.random().toString(36).slice(
  *  書いている間は、中身をいつも端末にしまう（お店からもどってアプリが開きなおしても、この画面にもどすため） */
 export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
   // o（事務所の預かりの台帳から使うとき。11/2）：label＝下のボタンの名前、noDraft＝書きかけをしまわない、noWeb＝ネットでさがす・写真・リンクを出さない、onCancel＝えらばずに閉じたとき
+  //   lens（12/25 在庫のアプリ）＝鋼材・パイプは「長さ」の行と数のかわりに、1本の長さ（mm）と本数を入れる（何本ちがう長さがあっても1回で）。lens.have(vals, mm)＝いま在庫にある本数か null。
+  //   onSave に渡す行：spec は長さなしの品名・lens: [{ mm, qty }]・qty は合計の本数・unit は本
   // 配管用ボルト・ナット（フランジ用。12/5）は、表からえらぶ画面（js/flange.js）。そこから入れた六角ボルトの行をなおすときも、その画面
   const fk = fbTarget(catalog, key, src, draft);
   if (fk) return openFlange(catalog, fk, src, onSave, draft, o, buildSpec);
-  const it = catalog.item.get(key);
-  if (!it) { toast("この品物は、もう一覧にありません"); if (!o.noDraft) clearDraft(); return; }
+  const it0 = catalog.item.get(key);
+  if (!it0) { toast("この品物は、もう一覧にありません"); if (!o.noDraft) clearDraft(); return; }
+  const lens = !!o.lens && lenItem(it0);
+  const it = lens ? { ...it0, opts: it0.opts.filter(x => x[0] !== LEN_ROW) } : it0;   // 長さの行は、下の「1本の長さと本数」で入れる
+  const stdLens = lens ? (it0.opts.find(x => x[0] === LEN_ROW)[1] || []).filter(c => lenMm(c)) : [];
   const from = draft || src;
   const vals = from ? { ...from.vals } : {};
   // 新しくえらぶときは「はじめからえらんでおくボタン」を入れておく。出さない行の値は消す（10/21）
@@ -152,16 +173,26 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
       </div>`;
   }).join("");
 
+  const lenLi = () => `<li><label>長さ <input class="inp" data-lenmm inputmode="numeric" autocomplete="off" aria-label="1本の長さ（mm）"> mm</label>
+      <label>× <input class="inp" data-lenn inputmode="numeric" autocomplete="off" value="1" aria-label="本数"> 本</label>
+      <button type="button" class="linkbtn muted" data-lendel aria-label="この長さをやめる">消す</button><small class="hint" data-lenhave></small></li>`;
+  const lensHTML = !lens ? "" : `
+      <div class="opt lens-box"><span class="lab">1本の長さ（mm）と本数</span>
+        ${stdLens.length ? `<div class="opt-chips">${stdLens.map(c => `<button type="button" data-lenset="${lenMm(c)}">${esc(c)}<small class="chip-hint">${esc(mmText(lenMm(c)))}</small></button>`).join("")}</div>` : ""}
+        <ul class="lens" id="iLens">${lenLi()}</ul>
+        <button type="button" class="btn" data-lenadd>＋ ちがう長さも入れる</button>
+      </div>`;
+
   const html = `
     <div class="pw" id="itemWrap">
       <div class="panel-head"><div><span class="eyebrow">${esc(it.catName)}</span><h2 id="panelTitle">${esc(it.name)}</h2></div>
         <button type="button" class="x" data-close aria-label="閉じる">×</button></div>
       ${it.free ? `
         <div class="field"><label for="iFree">品名・寸法<span class="req">必ず</span></label>
-          <textarea id="iFree" class="inp ta" rows="3" placeholder="例　キャスター 100mm 自在 ストッパー付き" data-autofocus>${esc(vals.__free || "")}</textarea></div>` : optHTML}
+          <textarea id="iFree" class="inp ta" rows="3" placeholder="例　キャスター 100mm 自在 ストッパー付き" data-autofocus>${esc(vals.__free || "")}</textarea></div>` : optHTML}${lensHTML}
       <div class="field"><label for="iNote">${it.free ? "メモ（あれば）" : "寸法・メモ（あれば）"}</label>
-        <input id="iNote" class="inp" value="${esc(note0)}" placeholder="${esc(it.notePh || (it.free ? "" : "例　切り寸 L=1700／ミルシート"))}"></div>
-      <div class="qtyrow"><span class="lab">数</span>
+        <input id="iNote" class="inp" value="${esc(note0)}" placeholder="${esc(lens ? "例　ミルシートあり" : it.notePh || (it.free ? "" : "例　切り寸 L=1700／ミルシート"))}"></div>
+      <div class="qtyrow"${lens ? " hidden" : ""}><span class="lab">数</span>
         <div class="stepper"><button type="button" id="qMinus" aria-label="へらす">−</button><input id="iQty" inputmode="decimal" value="${esc(qty0 === "" ? "" : fmtQty(qty0))}" aria-label="数"><button type="button" id="qPlus" aria-label="ふやす">＋</button></div>
         <select id="iUnit" class="unit-sel" aria-label="単位">${units.map(u => `<option${u === unit0 ? " selected" : ""}>${esc(u)}</option>`).join("")}</select>
       </div>
@@ -177,7 +208,7 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
             <span class="hint" id="iLinkHint"></span></div>
         </div>` : ""}
       <div class="sheet-foot">
-        <div class="preview"><span class="lab">こう書いて送ります</span><p id="iPrev"></p></div>
+        <div class="preview"><span class="lab">${o.lens ? "こう入ります" : "こう書いて送ります"}</span><p id="iPrev"${lens ? ' style="white-space:pre-line"' : ""}></p></div>
         <p class="err" id="iErr" role="alert"></p>
         ${draft ? '<div class="row draft-row"><span class="muted">書きかけの品物です</span><button type="button" class="btn" id="iDrop">すてる</button></div>' : ""}
         <button type="button" class="btn primary big full" id="addCart">${o.label || (src && src.uid ? "なおす" : "カートに入れる")}</button>
@@ -225,9 +256,31 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
         }
       });
     };
+    // 1本の長さと本数（12/25）：行ごとの字を読む。err＝まちがいの文（あるとき）。同じ長さは1つにまとめる。何も書いていない行は数えない
+    const readLens = () => {
+      const by = new Map();
+      let bad = "", el = null;
+      w.querySelectorAll("#iLens li").forEach(li => {
+        const a = li.querySelector("[data-lenmm]"), b = li.querySelector("[data-lenn]"), z = v => String(v).normalize("NFKC").replace(/[,\s]/g, "");
+        const t = z(a.value).replace(/mm$/i, ""), mm = /^\d+$/.test(t) ? Number(t) : NaN, n = /^\d+$/.test(z(b.value)) ? Number(z(b.value)) : NaN;
+        const ok = mm >= LEN_MIN && mm <= LEN_MAX, h = li.querySelector("[data-lenhave]"), cur = ok && o.lens.have ? o.lens.have({ ...vals }, mm) : null;
+        h.textContent = cur != null ? `いま在庫に ${fmtQty(cur)}本${n > 0 ? ` → ${fmtQty(cur + n)}本になります` : ""}` : "";
+        if (!t) return;
+        if (!ok) { if (!bad) { bad = t.length && Number(t) > 0 && Number(t) < LEN_MIN ? `長さは mm で入れてください（${t}m なら ${Math.round(Number(t) * 1000)}）` : `長さは mm の数で入れてください（${LEN_MIN}〜${mmText(LEN_MAX)}。例 1200）`; el = a; } return; }
+        if (!(n > 0 && n < 100000)) { if (!bad) { bad = `${mmText(mm)} の本数を入れてください`; el = b; } return; }
+        by.set(mm, (by.get(mm) || 0) + n);
+      });
+      if (!bad && !by.size) { bad = "1本の長さ（mm）と本数を入れてください"; el = w.querySelector("#iLens [data-lenmm]"); }
+      return { list: [...by].map(([mm, qty]) => ({ mm, qty })), bad, el };
+    };
     const readQty = () => { const n = parseFloat(String(g("#iQty").value).normalize("NFKC")); return Number.isFinite(n) && n > 0 ? n : 0; };
     const preview = () => {
       const spec = buildSpec(it, vals), n = g("#iNote").value.trim(), q = readQty();
+      if (lens) {
+        const list = readLens().list;
+        g("#iPrev").textContent = spec && list.length ? list.map(l => `${spec} ${mmText(l.mm)}${n ? " " + n : ""}　${l.qty}本`).join("\n") : spec ? `${spec}（長さと本数を入れてください）` : "（まだ何もえらんでいません）";
+        return;
+      }
       const extra = web ? [photos.length ? `写真${photos.length}枚` : "", safeLink(g("#iLink").value) ? "リンク" : ""].filter(Boolean).join("・") : "";
       g("#iPrev").textContent = spec || n
         ? `${(spec + (n ? " " + n : "")).trim()}　${q ? fmtQty(q) : "?"}${g("#iUnit").value}${extra ? `（${extra}つき）` : ""}`
@@ -302,6 +355,24 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
         preview();
         return;
       }
+      const lset = e.target.closest("[data-lenset]");
+      if (lset || e.target.closest("[data-lenadd]")) {   // 定尺のボタン：空いている行に入れる（なければ行を足す）／ちがう長さの行を足す
+        const ul = g("#iLens"), free = [...ul.querySelectorAll("li")].find(li => !li.querySelector("[data-lenmm]").value.trim());
+        if (!free) ul.insertAdjacentHTML("beforeend", lenLi());
+        const li = free || ul.lastElementChild, mm = li.querySelector("[data-lenmm]");
+        if (lset) { mm.value = lset.dataset.lenset; li.querySelector("[data-lenn]").select(); } else mm.focus();
+        g("#iErr").textContent = "";
+        preview();
+        return;
+      }
+      const ldel = e.target.closest("[data-lendel]");
+      if (ldel) {
+        const ul = g("#iLens");
+        ldel.closest("li").remove();
+        if (!ul.children.length) ul.insertAdjacentHTML("beforeend", lenLi());
+        preview();
+        return;
+      }
       if (e.target.closest("#iDrop")) { closeSheet(); toast("書きかけをすてました"); return; }
       if (e.target.closest("#qMinus")) { g("#iQty").value = fmtQty(Math.max(1, (readQty() || 1) - 1)); preview(); return; }
       if (e.target.closest("#qPlus")) { g("#iQty").value = fmtQty((readQty() || 0) + 1); preview(); return; }
@@ -322,6 +393,14 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
         }
         // 行が全部「えらばなくてもよい」の品物は、何かえらぶか、寸法・メモを書く。ボタンのない品物（「タブに足す」「品物を足す」で足したもの）は、数だけでよい
         if (!it.free && it.opts.length && !Object.keys(vals).length && !n) { err.textContent = "材質や大きさを1つ以上えらぶか、寸法・メモを書いてください"; return; }
+        if (lens) {
+          const r = readLens();
+          if (r.bad) { err.textContent = r.bad; if (r.el) r.el.focus(); return; }
+          saved = true;
+          closeSheet();
+          onSave({ uid: newUid(), key, cat: it.cat, name: it.name, vals: { ...vals }, spec, note: n, qty: r.list.reduce((t, l) => t + l.qty, 0), unit: "本", lens: r.list }, false);
+          return;
+        }
         if (!q) { err.textContent = "数を入れてください"; g("#iQty").focus(); return; }
         if (picker && picker.isBusy()) { err.textContent = "写真を上げています。少し待ってください"; return; }
         const lk = web ? g("#iLink").value.trim() : "";

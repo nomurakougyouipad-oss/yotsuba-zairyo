@@ -29,6 +29,7 @@
 // - 12/5（野村さん 案A）：在庫のアプリ（zaiko.html・在庫の端末 zr_role zaiko）。トークンは /zairyo/notify/zaikoTokens/{トークン} = {uid, name, ua, at}。
 //   在庫の通知（在庫から出しました・工場の在庫が少ない）は、在庫の係の事務所のパソコンと、在庫の係の在庫のアプリの両方へ（どちらも同じ名前の端末にはのぞく）。
 //   在庫のアプリへの通知は、押すと在庫のアプリ（./zaiko.html）。少ないの文は「事務所に、在庫用の注文をたのんでください」。依頼などの通知は送らない
+// 12/25 野村さん：在庫の通知（少なくなった・在庫から出した）は、その工場の在庫の係の端末だけに送る（伊予工場／松前工場。両方の係の端末には両方）。見るだけの端末には送らない
 import { onValueCreated, onValueWritten } from "firebase-functions/v2/database";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
@@ -74,15 +75,15 @@ export function requestMessage(id, r, now = Date.now()) {
   };
 }
 
-/** 工場の在庫の係のパソコン（12/4）→ { watch: Set(uid), noIrai: Set(uid) } */
-async function zaikoWatch() {
+/** 工場の在庫の係のパソコン（12/4）→ { watch: Set(uid), noIrai: Set(uid) }。place＝その工場の係だけ（12/25：松前工場の在庫の知らせは松前工場の係と両方の係へ）。書かなければ全部の工場 */
+async function zaikoWatch(place = "") {
   const z = (await db().ref("zairyo/zaiko").get()).val() || {}, watch = new Set(), noIrai = new Set();
-  for (const p of Object.values(z)) for (const [uid, w] of Object.entries((p && p.watch) || {})) { if (!w) continue; watch.add(uid); if (w.noIrai) noIrai.add(uid); }
+  for (const [id, p] of Object.entries(z)) for (const [uid, w] of Object.entries((p && p.watch) || {})) { if (!w) continue; if (!place || id === place) watch.add(uid); if (w.noIrai) noIrai.add(uid); }
   return { watch, noIrai };
 }
 /** いま事務所として登録されている端末のトークン [{token, name, uid}]。登録が消えた端末のトークンは消す。
- *  kind："all"（ぜんぶ）・"irai"（依頼の通知：在庫の係で「依頼の通知を送らない」のパソコンをのぞく）・"zaiko"（在庫の係のパソコンだけ）（12/4） */
-async function officeTokens(kind = "all") {
+ *  kind："all"（ぜんぶ）・"irai"（依頼の通知：在庫の係で「依頼の通知を送らない」のパソコンをのぞく）・"zaiko"（在庫の係のパソコンだけ。place＝その工場の係だけ。12/25）（12/4） */
+async function officeTokens(kind = "all", place = "") {
   const [tokens, devices] = await Promise.all([db().ref("zairyo/notify/tokens").get(), db().ref("zairyo/devices").get()]);
   const dev = devices.val() || {}, list = [], gone = {};
   for (const [token, t] of Object.entries(tokens.val() || {})) {
@@ -94,13 +95,13 @@ async function officeTokens(kind = "all") {
     logger.info(`登録のない端末のトークン ${Object.keys(gone).length}件を消しました`);
   }
   if (kind === "all") return list;
-  const w = await zaikoWatch();
+  const w = await zaikoWatch(place);
   return kind === "zaiko" ? list.filter(x => w.watch.has(x.uid)) : list.filter(x => !w.noIrai.has(x.uid));
 }
 
 /** 在庫のアプリの端末のトークン [{token, name, uid}]（12/5 案A）。在庫の端末として登録されていない端末のトークンは消す。
- *  keepers＝在庫の係（watch）の端末だけ（係からはずされた端末には送らない。トークンは残す：合言葉でもどれるため） */
-async function zaikoAppTokens(keepers = true) {
+ *  keepers＝在庫の係（watch）の端末だけ（見るだけの端末には送らない。トークンは残す：あとで工場をえらぶと届くように）。place＝その工場の係だけ（12/25） */
+async function zaikoAppTokens(keepers = true, place = "") {
   const [tokens, devices] = await Promise.all([db().ref(ZAIKO_TOKENS).get(), db().ref("zairyo/devices").get()]);
   const dev = devices.val() || {}, list = [], gone = {};
   for (const [token, t] of Object.entries(tokens.val() || {})) {
@@ -112,7 +113,7 @@ async function zaikoAppTokens(keepers = true) {
     logger.info(`登録のない在庫の端末のトークン ${Object.keys(gone).length}件を消しました`);
   }
   if (!keepers) return list;
-  const w = await zaikoWatch();
+  const w = await zaikoWatch(place);
   return list.filter(x => w.watch.has(x.uid));
 }
 
@@ -319,10 +320,10 @@ export function zaikoLowMessage(place, iid, x, app = false) {
     tag: `zaikolow_${iid}`, ...(app ? { url: URL_ZAIKO } : { url: URL_OFFICE + "#zaiko", view: "zaiko" }),
   };
 }
-/** 在庫の通知を、在庫の係の事務所のパソコンと、在庫の係の在庫のアプリへ送る（byUid＝出した端末。その端末と同じ名前の端末にはのぞく）。msgOf(app) で文を作る */
-async function sendZaiko(msgOf, byUid = "") {
+/** 在庫の通知を、その工場の在庫の係の事務所のパソコンと、在庫のアプリへ送る（place＝在庫の工場。12/25・byUid＝出した端末。その端末と同じ名前の端末にはのぞく）。msgOf(app) で文を作る */
+async function sendZaiko(place, msgOf, byUid = "") {
   const [office, app, devices] = await Promise.all([
-    officeTokens("zaiko"), zaikoAppTokens(),
+    officeTokens("zaiko", place), zaikoAppTokens(true, place),
     byUid ? db().ref("zairyo/devices").get().then(s => s.val() || {}) : Promise.resolve({}),
   ]);
   await sendTo(zaikoOutTargets(office, byUid, devices), msgOf(false), undefined, ZAIKO_TTL);
@@ -339,7 +340,7 @@ export function zaikoOutTargets(targets, byUid, devices) {
 export const zairyoNotifyZaikoOut = onValueCreated({ ...OPTS, ref: "/zairyo/zaiko/{place}/log/{id}" }, async event => {
   const g = event.data.val() || {};
   if (g.kind !== "out" || typeof g.at !== "number" || Date.now() - g.at > FRESH_MS) return;
-  await sendZaiko(app => zaikoOutMessage(event.params.place, event.params.id, g, app), g.byUid || "");
+  await sendZaiko(event.params.place, app => zaikoOutMessage(event.params.place, event.params.id, g, app), g.byUid || "");
 });
 /** 在庫の品物が変わったら：残りが知らせる数より少なくなったら、在庫の係のパソコンへ1回だけ */
 export const zairyoNotifyZaikoLow = onValueWritten({ ...OPTS, ref: "/zairyo/zaiko/{place}/items/{iid}" }, async event => {
@@ -357,5 +358,5 @@ export const zairyoNotifyZaikoLow = onValueWritten({ ...OPTS, ref: "/zairyo/zaik
   if (!plan.send) return;
   const claim = await db().ref(`${ZAIKO_LOW}/${key}`).transaction(v => (v ? undefined : Date.now()));   // 先に印（2回動いても1回だけ）
   if (!claim.committed) return;
-  await sendZaiko(app => zaikoLowMessage(place, iid, x, app));
+  await sendZaiko(place, app => zaikoLowMessage(place, iid, x, app));
 });
