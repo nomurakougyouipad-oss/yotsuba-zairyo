@@ -1,7 +1,7 @@
 // 在庫のアプリ（zaiko.html・12/5 野村さん 案A）── 工場の在庫だけの単体アプリ。ホーム画面の名前「資材便 在庫」・赤いアイコン（12/5 野村さん ②赤）
 // - 入り方：在庫の合言葉と、この端末の名前で登録する（最初の1回だけ）→ 「在庫の端末」（zr_role zaiko）になる
-//   12/25 野村さん：登録しただけでは見るだけ。野村さんが事務所の ⚙「登録した端末」で 伊予工場／松前工場／両方 をえらぶと、その工場の在庫を入れる・出すができる（すぐ変わる）。
-//   どの端末でも、上のボタンで伊予工場と松前工場を切りかえて両方見られる
+//   12/25 野村さん：登録した端末は、だれでもすぐに、伊予工場と松前工場の両方の品物を入れる・出す・数を直すができる（在庫は1つ。品物に置き場の工場の札）。
+//   在庫の通知は、今までどおり在庫の係（watch。野村さんのパソコンなど）だけに届く。係でない端末の ⚙ には、通知のボタンを出さない
 //   事務所の合言葉はいらない。事務所の端末（パソコン・Android で同じブラウザ）は、在庫の係ならそのまま使える。係でなければ在庫の合言葉で係になる
 // - iPhone はホーム画面のアプリごとに保存場所が別なので、ホーム画面に追加してから、そこで登録する（材料屋のアプリと同じ）
 // - できること：今日（12/5）作ったスマホの在庫の画面と同じ（さがす・棚ごと・品物を足す・足す・出す（数 → 注番 → だれの分）・数を直す・知らせる数・棚を変える・記録）
@@ -14,7 +14,7 @@ import { $, esc, toast, initTheme, watchVersion, registerSW } from "./common.js"
 import { whoAmI, register, errorText, isIPhoneBrowser } from "./touroku.js";
 import { pushState, enablePush, disablePush, refreshPush, testPush } from "./tsuuchi.js";
 import { normCatalog } from "./tanomu.js";
-import { ZK_PLACE, ZK_FACTORIES, PLACE_NAME, zkPath, zkFirstPlace, openZaiko, setZaikoApp } from "./zaiko.js";
+import { ZK_PLACE, zkPath, openZaiko, setZaikoApp } from "./zaiko.js";
 
 initTheme();
 watchVersion();   // 新しいプログラムが出たら、使っていないときに自動で読みなおす
@@ -57,7 +57,7 @@ function showCode(me) {
     <section class="card narrow-card zk-reg">
       <span class="eyebrow">よつば資材便 在庫（工場の在庫の係のアプリ）</span>
       <h2>はじめての登録</h2>
-      <p class="hint">登録すると、伊予工場と松前工場の在庫を見られます。品物を入れる・出すは、野村さんがこの端末の工場をえらんだあとにできます。登録したら、野村さんに知らせてください。</p>
+      <p class="hint">登録すると、伊予工場と松前工場の在庫を見て、品物を入れる・出す・数を直すができます。だれが入れた・出したかは、下に入れる名前で記録に残ります。</p>
       ${me && me.removed ? '<p class="warn">この端末の登録は消されています。もう一度登録してください。</p>' : ""}
       ${me && me.lost ? '<p class="warn">この端末に覚えていた登録が、消えていました。もう一度登録してください。</p>' : ""}
       ${other ? `<p class="warn">この端末は、${me.role === "sup" ? "材料屋" : "現場"}の端末として登録されています。ここで登録すると、在庫のアプリの端末に変わります（${me.role === "sup" ? "材料屋" : "現場"}のアプリは使えなくなります）。</p>` : ""}
@@ -70,7 +70,7 @@ function showCode(me) {
         <div class="field">
           <label for="devName">この端末の名前（だれの端末か）</label>
           <input id="devName" class="inp" type="text" maxlength="20" autocomplete="off" placeholder="例：野村">
-          <p class="hint">人の名前にしてください。同じ名前の端末には「在庫から出しました」の通知を送りません（自分で出したのが自分に届かないように）。</p>
+          <p class="hint">人の名前にしてください（入れた・出した記録に、この名前が残ります）。同じ名前の端末には「在庫から出しました」の通知を送りません（自分で出したのが自分に届かないように）。</p>
         </div>
         <p class="err" id="err" role="alert"></p>
         <button class="btn primary big full" type="submit" id="go">登録する</button>
@@ -96,24 +96,21 @@ function showCode(me) {
   });
 }
 
-/** この端末がさわれる工場（在庫の係の工場。watch/{この端末} がある工場）を見つづける
- *  - 在庫の端末（zr_role zaiko）：いつも在庫の画面を出す。工場をえらんでもらうまでは見るだけ（12/25）。使っている間に野村さんがえらぶと、すぐ変わる
- *  - 事務所の端末（パソコン・Android で、事務所のアプリと同じブラウザ）：どちらかの工場の係ならそのまま使える。係でなければ、在庫の合言葉で係になる */
+/** この端末が在庫の係か（watch/{この端末}）を見つづける
+ *  - 在庫の端末（zr_role zaiko）：係でなくても、いつも在庫の画面を出す（入れる・出す・数を直すができる。12/25）。係かどうかで変わるのは、通知の欄と「職人さんに見せる」だけ
+ *  - 事務所の端末（パソコン・Android で、事務所のアプリと同じブラウザ）：係ならそのまま使える。係でなければ、在庫の合言葉で係になる */
 function keeperGate(me) {
   $("#who").textContent = `${me.name}・工場の在庫`;
   main.innerHTML = '<section class="card"><p class="muted">しらべています…</p></section>';
-  let home = null;
-  const own = {}, mine = () => ZK_FACTORIES.filter(p => own[p]), offs = [];
-  const change = () => {
-    if (ZK_FACTORIES.some(p => own[p] === undefined)) return;   // 両方の工場を読むまで待つ
-    if (me.role === "zaiko" || mine().length) { if (home) home(); else home = showHome(me, mine); return; }
-    if (home) { offs.forEach(f => f()); location.reload(); return; }   // 使っているあいだに係からはずされた（事務所の端末）
+  let home = null, keeper = false;
+  const off = onValue(ref(db, `${zkPath(ZK_PLACE)}/watch/${uidOf()}`), s => {
+    keeper = !!s.val();
+    if (me.role === "zaiko" || keeper) { if (home) home(); else home = showHome(me, () => keeper); return; }
+    if (home) { off(); location.reload(); return; }   // 使っているあいだに係からはずされた（事務所の端末）
     askJoin(me);
-  };
-  for (const p of ZK_FACTORIES) offs.push(onValue(ref(db, `${zkPath(p)}/watch/${uidOf()}`), s => { own[p] = !!s.val(); change(); },
-    ex => { main.innerHTML = `<section class="card"><p class="err">在庫を読めませんでした（${esc(errorText(ex))}）</p></section>`; }));
+  }, ex => { main.innerHTML = `<section class="card"><p class="err">在庫を読めませんでした（${esc(errorText(ex))}）</p></section>`; });
 }
-/** 事務所の端末で、在庫の係でないとき：在庫の合言葉で係になる（伊予工場の係。松前工場もさわるときは ⚙「登録した端末」で「両方」） */
+/** 事務所の端末で、在庫の係でないとき：在庫の合言葉で係になる */
 function askJoin(me) {
   main.innerHTML = `
       <section class="card narrow-card zk-reg">
@@ -137,9 +134,9 @@ const uidOf = () => (auth.currentUser ? auth.currentUser.uid : "");
 // ⚙ の形（歯車）
 const GEAR = "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z";
 
-/** 在庫の画面（在庫だけ。注文・お金は出さない）。mine()＝この端末がさわれる工場。返り値＝工場が変わったときに呼ぶ（画面をかきなおす）。12/25 */
-function showHome(me, mine) {
-  const who = () => { const m = mine(); $("#who").textContent = `${me.name}・${m.length ? `${m.length === ZK_FACTORIES.length ? "両方の工場" : PLACE_NAME[m[0]]}の係` : "見るだけ"}`; };
+/** 在庫の画面（在庫だけ。注文・お金は出さない）。isKeeper()＝この端末が在庫の係か。返り値＝係になった・はずれたときに呼ぶ（画面をかきなおす）。12/25 */
+function showHome(me, isKeeper) {
+  const who = () => { $("#who").textContent = `${me.name}・${isKeeper() ? "在庫の係" : "工場の在庫"}`; };
   who();
   setZaikoApp(true, me.role);
   main.innerHTML = `
@@ -163,7 +160,7 @@ function showHome(me, mine) {
     gear.addEventListener("click", () => { if (opts.toggleSet) drawGear(opts.toggleSet()); });
   }
   const drawGear = (open = gear.getAttribute("aria-pressed") === "true") => {
-    const off = pushState() !== "on";
+    const off = isKeeper() && pushState() !== "on";   // 係でない端末には、通知のことは出さない（12/25）
     gear.querySelector(".zk-gdot").hidden = !off;
     gear.setAttribute("aria-pressed", String(open));
     gear.setAttribute("aria-label", `設定（在庫の通知・この端末）${off ? "。通知がオフです" : ""}`);
@@ -175,12 +172,16 @@ function showHome(me, mine) {
     drawGear();
     const st = pushState(), el = $("#zkPush");
     if (!el) return;
+    if (!isKeeper()) {   // 12/25：係でない端末（オンにしたあとで係からはずされた端末は、オフにできるように）
+      el.innerHTML = `<p class="hint">在庫の通知（少なくなった・在庫から出した）は、在庫の係の端末に届きます。この端末には届きません。</p>${st === "on" ? `<div class="row push-row"><button type="button" class="linkbtn muted" data-push="off"${busy ? " disabled" : ""}>この端末の通知をオフにする</button></div>` : ""}`;
+      return;
+    }
     el.innerHTML = st === "on" ? `<div class="row push-row"><span>在庫の通知：<b>オン</b></span>
         <button type="button" class="btn" data-push="test"${busy ? " disabled" : ""}>${busy === "test" ? "送っています…" : "ためしに送る"}</button>
         <button type="button" class="linkbtn muted" data-push="off"${busy ? " disabled" : ""}>オフにする</button></div>`
       : st === "off" ? `<div class="row push-row"><span>在庫の通知：<b>まだオフ</b></span>
         <button type="button" class="btn primary" data-push="on"${busy ? " disabled" : ""}>${busy === "on" ? "オンにしています…" : "通知をオンにする"}</button></div>
-        <p class="hint">この端末の工場の在庫が少なくなったとき・だれかが在庫から出したときに、この端末に知らせます。${mine().length ? "" : "見るだけの端末には届きません。"}</p>`
+        <p class="hint">在庫が少なくなったとき・だれかが在庫から出したときに、この端末に知らせます（伊予工場・松前工場の両方）。</p>`
       : st === "blocked" ? '<p class="hint">通知が止められています。スマホ（またはブラウザ）の設定で、このアプリの通知を許可してください。</p>'
       : '<p class="hint">この端末・このブラウザでは、通知を使えません。iPhone は「ホーム画面に追加」した「資材便 在庫」で開くと使えます。</p>';
   };
@@ -199,7 +200,7 @@ function showHome(me, mine) {
     drawPush("");
   });
   // 品物一覧（品物を足すの「種類」・一覧の種類のタブとまとめた行）
-  const opts = { place: zkFirstPlace(mine()), factories: ZK_FACTORIES, mine, me, catalog: null, places: Object.fromEntries(ZK_FACTORIES.map(p => [p, { name: PLACE_NAME[p] }])), root: $("#zkRoot"),
+  const opts = { place: ZK_PLACE, me, catalog: null, places: {}, root: $("#zkRoot"),
     afterDraw: (w, ui) => { drawGear(!!ui.set); if (ui.set) drawPush(); } };   // かきなおしたら、設定の通知の欄と ⚙ のようす
   onValue(ref(db, "zairyo/master/catalog"), s => { opts.catalog = normCatalog(s.val()); if (opts.redraw) opts.redraw(); }, () => { });   // 読んだら種類のタブを出す（12/5）
   openZaiko(opts);

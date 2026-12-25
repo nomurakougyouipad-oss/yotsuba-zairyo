@@ -2,11 +2,11 @@
 // - 現場のスマホは、工場の在庫（/zairyo/zaiko）を読めない（単価・金額・買った注番・記録が入っているため。ルール）。
 //   それで、在庫の係が在庫のアプリの ⚙ で「職人さんに見せる」をオンにした工場だけ、サーバーが
 //   品物・数・単位・棚だけを /zairyo/export/zaiko/{工場} に書く（工事で見るの写し kouji.js・在庫の onOrder zaiko.js と同じやり方）
-// - 入れるもの：spec（品物の名前）・qty（数）・unit（単位）・loc（棚）・key と vals（在庫のアプリと同じタブ・まとめ方にするため）・pipe（配管用の印）
+// - 入れるもの：spec（品物の名前）・qty（数）・unit（単位）・loc（棚）・key と vals（在庫のアプリと同じタブ・まとめ方にするため）・pipe（配管用の印）・place（置き場の工場。p1＝松前工場・p2＝伊予工場。ない品物は伊予工場。12/25）
 // - 入れないもの：ロット（単価・買った注番・工事の余り）・記録・知らせる数・注文中の数・事務員さんに見せないの印・数が 0 の品物
 //   （工事の余りの札は出さない。数だけ見せる。12/10 野村さん）
 // - 「職人さんに見せる」（/zairyo/zaiko/{工場}/shokunin/on）がオフの工場は、写しを全部消す（現場のスマホに「工場の在庫」のボタンも出ない）
-// - 写しの形：/zairyo/export/zaiko/{工場} = { name（工場の名前）, n（品物の数）, at（作った時刻）, items: { 品物: { spec, qty, unit, loc, key, vals, pipe } } }
+// - 写しの形：/zairyo/export/zaiko/{工場} = { name（工場の名前）, n（品物の数）, at（作った時刻）, items: { 品物: { spec, qty, unit, loc, key, vals, pipe, place } } }
 // - 写しは、サーバーだけが書く（ルールで、端末からは書けない）。読むのは現場のスマホと事務所の端末
 // - 全部の作りなおし（zairyoZaikoExportAll）は、事務所の ⚙ 設定の「注番の会社」の「工場の在庫の写しを作りなおす」から呼ぶ。
 //   在庫のアプリの ⚙ で「職人さんに見せる」をオンにしなおしても、その工場を作りなおす
@@ -33,6 +33,7 @@ export function copyItem(x) {
     if (Object.keys(v).length) o.vals = v;
   }
   if (typeof x.pipe === "boolean") o.pipe = x.pipe;
+  if (typeof x.place === "string" && PLACE_RE.test(x.place)) o.place = x.place;   // 前からの品物（place なし）の写しは、今のまま（12/25）
   return o;
 }
 

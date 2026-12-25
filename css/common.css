@@ -122,7 +122,7 @@ h1{margin:0;font-size:20px;font-weight:800;letter-spacing:.04em;line-height:1.2}
 .dev-name .muted,.dev-name .hint{font-size:13px;margin:0}
 .kiki{font-size:13px;font-weight:700;color:var(--muted);margin-left:6px}
 .devs .kask{flex:1 1 100%}
-.dev-zk{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px;font-size:13px}   /* 端末ごとの工場（12/25） */
+.dev-zk{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px;font-size:13px}   /* 在庫のアプリの端末：在庫の係か（12/25） */
 .codeform{display:flex;flex-direction:column;gap:10px;max-width:420px}
 .codeform .btn{align-self:flex-start}
 .staff .nm{font-weight:700;font-size:16px;min-width:0;overflow-wrap:anywhere}
@@ -1104,13 +1104,13 @@ ul.plain{margin:0;padding-left:1.2em}
 .zk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .zk-search{flex:1 1 220px;width:auto}
 .zk-seg button{min-height:44px}
-/* 工場の切りかえ（12/25 野村さん。在庫のアプリ・事務所の台帳・現場の見るだけの画面）・現場でさがしたときの工場の名前・鋼材とパイプの長さと本数 */
+/* 「全部／伊予工場／松前工場」の切りかえ・品物を足すときの置き場・置き場の札（12/25 野村さん。在庫のアプリ・事務所の台帳・現場の見るだけの画面）・鋼材とパイプの長さと本数 */
 .zk-place{margin:0 0 10px}
-.zk-place button{flex:1 1 0;min-height:50px;font-size:16px;line-height:1.2}
+.zk-place button{position:relative;flex:1 1 0;min-height:50px;font-size:16px;line-height:1.2}
 .zk-place button small{display:block;font-size:11px;font-weight:700;color:var(--muted)}
-.zv-pl+.zv-pl{margin-top:22px}
-.zv-pl+.zv-pl .zk-all{display:none}
-.zv-ph{margin:0 0 6px;padding:6px 10px;border-radius:8px;background:var(--surface2);font-size:16px;font-weight:800}
+.zk-tl li[hidden]{display:none}
+.zk-addpl .seg,.zk-order .field .seg{display:flex}
+.zk-addpl .seg button,.zk-order .field .seg button{flex:1 1 0;min-height:52px;font-size:17px}
 .lens{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .lens li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface)}
 .lens label{display:flex;align-items:center;gap:6px;font-weight:700}
@@ -1128,6 +1128,8 @@ ul.plain{margin:0;padding-left:1.2em}
 .zkl li.open .zk-row{border-bottom:1px solid var(--line)}
 .zk-t{font-size:12px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 6px}
 .zk-t.am{color:var(--blue);border-color:currentColor}
+.zk-t.pl{color:var(--fg);border-color:var(--grey)}
+.zk-t.pl.p1{background:var(--fg);border-color:var(--fg);color:var(--bg)}   /* 松前工場（伊予工場と、ぱっと見て分かるように。12/25） */
 .zk-t.low{color:var(--amber);border-color:var(--amber)}
 .zk-t.pipe{color:var(--fg);border-color:var(--grey)}   /* 配管用ボルト・ナットの何A用（在庫のアプリ。12/8） */
 .zk-sect{margin-top:18px;padding-bottom:4px;border-bottom:1px solid var(--line)}

@@ -17,7 +17,7 @@ import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
 import { parseLineText, parseKibou, findPlace, cleanMemo, matchSupplier, aliasToLearn, maskTel, headsOf, supKey } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
-import { zkMatch, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
+import { zkMatches, zkPlaceName, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf, wirePlaceHint } from "./basho.js";
 
@@ -180,7 +180,12 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
        品物の行のうち、工場の在庫と同じ品物に「工場に在庫あり（残り○組）」と「在庫から出す」。出した分は材料屋に注文しない（のこりだけ注文）。
        全部在庫から出すときは、注文先はえらばなくてよい（材料屋への注文は作らない） */
     const zkPick = new Map();
-    const zkKey = l => `${l.spec}|${l.unit}`;
+    const zkKey = (l, iid) => `${l.spec}|${l.unit}|${iid}`;
+    /** 注文の品物と同じ在庫の品物で、残りのあるもの → [{ l, m: [番号, 品物] }]。同じ品物が両方の工場にあれば、工場ごとに1つ（12/25） */
+    const zkRows = (z, ls) => ls.flatMap(l => zkMatches(z, l).filter(([, x]) => Number(x.qty) > 0).map(m => ({ l, m })));
+    /** ほかの工場から出すとえらんだ数をひいた、注文の行 */
+    const zkRestLine = (l, iid) => ({ ...l, qty: Number(l.qty) - zkMatches(zkForOrder(zaiko.getZ()), l).reduce((t, [i]) => t + (i === iid ? 0 : zkPick.get(zkKey(l, i)) || 0), 0) });
+    const zkRowOf = k => zkRows(zkForOrder(zaiko.getZ()), curLines()).find(({ l, m }) => zkKey(l, m[0]) === k) || {};
     const curLines = () => {
       const text = g("#fItems").value, mst = matcher ? matcher.state(text) : "none";
       if (mst === "busy") return [];
@@ -192,35 +197,36 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
       const box = g("#zkLine");
       if (!box) return;
       const z = zaiko && zaiko.getZ ? zkForOrder(zaiko.getZ()) : null;   // 「事務員さんに見せない」品物ははずす（12/10）
-      const rows = z ? curLines().map(l => ({ l, m: zkMatch(z, l) })).filter(x => x.m && Number(x.m[1].qty) > 0) : [];
+      const rows = z ? zkRows(z, curLines()) : [];
       // 同じ品物はないけれど、同じサイズのボルトがある品物（12/4 野村さん：札だけ）
       const near = z ? curLines().map(l => ({ l, nr: zkNear(z, l) })).filter(x => x.nr) : [];
       box.hidden = !rows.length && !near.length;
       if (!rows.length && !near.length) { box.innerHTML = ""; return; }
-      box.innerHTML = `<span class="lab">工場の在庫（${esc(zaiko.pname || "工場")}）</span><ul class="zk-ll">${rows.map(({ l, m }) => {
-        const k = zkKey(l), q = zkPick.get(k), on = q != null, left = Number(m[1].qty);
+      box.innerHTML = `<span class="lab">工場の在庫</span><ul class="zk-ll">${rows.map(({ l, m }) => {
+        const k = zkKey(l, m[0]), q = zkPick.get(k), on = q != null, left = Number(m[1].qty);
         return `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span>
-          <div class="azrow"><span class="tag zk-tag">工場に在庫あり（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）</span>
+          <div class="azrow"><span class="tag zk-tag">${esc(zkPlaceName(m[1]))}に在庫あり（残り ${esc(fmtQty(left))}${esc(m[1].unit)}）</span>
             <button type="button" class="btn zk-want" data-zklw="${esc(k)}" aria-pressed="${on}">${on ? "✓ 在庫から出す" : "在庫から出す"}</button>
             ${on ? `<input class="inp az-q" data-zklq="${esc(k)}" inputmode="decimal" value="${esc(fmtQty(q))}" aria-label="在庫から出す数"><span>${esc(l.unit)}</span>
-              <span class="hint" data-zklrest="${esc(k)}">${esc(zkRest(l, q, left))}</span>` : ""}</div></li>`;
-      }).join("")}${near.map(({ l, nr }) => `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span><div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l, zaiko.pname))}</span></div></li>`).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は${esc(zaiko.pname || "工場")}に取りに来ます。</p>`;
+              <span class="hint" data-zklrest="${esc(k)}">${esc(zkRest(zkRestLine(l, m[0]), q, left))}</span>` : ""}</div></li>`;
+      }).join("")}${near.map(({ l, nr }) => `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span><div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l))}</span></div></li>`).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は、その工場に取りに来ます。</p>`;
     }
     g("#zkLine").addEventListener("click", e => {
       const b = e.target.closest("[data-zklw]");
       if (!b) return;
-      const k = b.dataset.zklw, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zkForOrder(zaiko.getZ()), l);
-      if (zkPick.has(k)) zkPick.delete(k); else if (l && m) zkPick.set(k, Math.min(Number(l.qty), Number(m[1].qty)));
+      const k = b.dataset.zklw, { l, m } = zkRowOf(k);
+      if (zkPick.has(k)) zkPick.delete(k);
+      else if (l && m) zkPick.set(k, Math.max(0, Math.min(zkRestLine(l, m[0]).qty, Number(m[1].qty))));   // もう1つの工場から出す分をひいた、のこり（12/25）
       zkDraw();
     });
     g("#zkLine").addEventListener("input", e => {
       const inp = e.target.closest("[data-zklq]");
       if (!inp) return;
-      const k = inp.dataset.zklq, l = curLines().find(x => zkKey(x) === k), m = l && zkMatch(zkForOrder(zaiko.getZ()), l);
+      const k = inp.dataset.zklq, { l, m } = zkRowOf(k);
       const q = parseFloat(String(inp.value).normalize("NFKC").replace(/[,\s]/g, ""));
       zkPick.set(k, Number.isFinite(q) ? q : 0);
       const h = g(`[data-zklrest="${CSS.escape(k)}"]`);
-      if (h && l && m) h.textContent = zkRest(l, Number.isFinite(q) ? q : 0, Number(m[1].qty));
+      if (h && l && m) h.textContent = zkRest(zkRestLine(l, m[0]), Number.isFinite(q) ? q : 0, Number(m[1].qty));
     });
     // 品物一覧に当てる（7-4）。品物一覧がまだ読めていないときは出さない
     const matcher = catalog && catalog.item && catalog.item.size
@@ -391,14 +397,17 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
       const z = zaiko && zaiko.getZ ? zaiko.getZ() : null, outs = [], used = {};
       let zkErr = "";
       const restLines = lines0.map(l => {
-        const q = zkPick.get(zkKey(l)), m = z && q > 0 ? zkMatch(zkForOrder(z), l) : null;
-        if (!m) return l;
-        const left = Number(m[1].qty) - (used[m[0]] || 0);
-        if (q > Number(l.qty)) { zkErr = `${l.spec}：在庫から出す数が、注文の数より多いです`; return l; }
-        if (q > left) { zkErr = `${l.spec}：在庫の残り（${fmtQty(left)}${l.unit}）より多いです`; return l; }
-        used[m[0]] = (used[m[0]] || 0) + q;
-        outs.push({ iid: m[0], q, spec: l.spec, unit: l.unit });
-        return { ...l, qty: Number(l.qty) - q };
+        const ms = z ? zkMatches(zkForOrder(z), l).map(m => ({ m, q: zkPick.get(zkKey(l, m[0])) || 0 })).filter(x => x.q > 0) : [];   // 工場ごと（12/25）
+        if (!ms.length) return l;
+        const sum = ms.reduce((t, x) => t + x.q, 0);
+        if (sum > Number(l.qty)) { zkErr = `${l.spec}：在庫から出す数が、注文の数より多いです`; return l; }
+        for (const { m, q } of ms) {
+          const left = Number(m[1].qty) - (used[m[0]] || 0);
+          if (q > left) { zkErr = `${l.spec}：${zkPlaceName(m[1])}の在庫の残り（${fmtQty(left)}${l.unit}）より多いです`; return l; }
+          used[m[0]] = (used[m[0]] || 0) + q;
+          outs.push({ iid: m[0], q, spec: l.spec, unit: l.unit });
+        }
+        return { ...l, qty: Number(l.qty) - sum };
       }).filter(l => Number(l.qty) > 0);
       const supNeeded = !lines0.length || restLines.length > 0;
       if (!sup && supNeeded) bad("#eSup", "注文先をえらんでください", "#fSup");
