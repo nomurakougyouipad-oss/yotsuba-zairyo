@@ -17,7 +17,7 @@ import { photoPicker, deletePhoto } from "./shashin.js";
 import { errorText } from "./touroku.js";
 import { parseLineText, parseKibou, findPlace, cleanMemo, matchSupplier, aliasToLearn, maskTel, headsOf, supKey } from "./line-parse.js";
 import { createMatcher } from "./line-match.js";
-import { zkMatches, zkPlaceName, stockOut, stockBack, zkNear, zkNearText, zkForOrder } from "./zaiko.js";
+import { zkMatches, zkPlaceName, stockOut, stockBack, zkNearMsg, zkForOrder } from "./zaiko.js";
 import { isAppSup, FREE_PLACE } from "./chumon.js";
 import { placePickHTML, pickPlace, onFreeInput, setFree, placeOf, wirePlaceHint } from "./basho.js";
 
@@ -198,8 +198,8 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
       if (!box) return;
       const z = zaiko && zaiko.getZ ? zkForOrder(zaiko.getZ()) : null;   // 「事務員さんに見せない」品物ははずす（12/10）
       const rows = z ? zkRows(z, curLines()) : [];
-      // 同じ品物はないけれど、同じサイズのボルトがある品物（12/4 野村さん：札だけ）
-      const near = z ? curLines().map(l => ({ l, nr: zkNear(z, l) })).filter(x => x.nr) : [];
+      // 同じ品物はないけれど、同じサイズのボルト・長さのちがう鋼材とパイプがある品物（12/4・12/25 野村さん：札だけ）
+      const near = z ? curLines().map(l => ({ l, nr: zkNearMsg(z, l) })).filter(x => x.nr) : [];
       box.hidden = !rows.length && !near.length;
       if (!rows.length && !near.length) { box.innerHTML = ""; return; }
       box.innerHTML = `<span class="lab">工場の在庫</span><ul class="zk-ll">${rows.map(({ l, m }) => {
@@ -209,7 +209,7 @@ export function openLineOrder({ sups, places, catalog, me, onPlaced, zaiko, info
             <button type="button" class="btn zk-want" data-zklw="${esc(k)}" aria-pressed="${on}">${on ? "✓ 在庫から出す" : "在庫から出す"}</button>
             ${on ? `<input class="inp az-q" data-zklq="${esc(k)}" inputmode="decimal" value="${esc(fmtQty(q))}" aria-label="在庫から出す数"><span>${esc(l.unit)}</span>
               <span class="hint" data-zklrest="${esc(k)}">${esc(zkRest(zkRestLine(l, m[0]), q, left))}</span>` : ""}</div></li>`;
-      }).join("")}${near.map(({ l, nr }) => `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span><div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l))}</span></div></li>`).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は、その工場に取りに来ます。</p>`;
+      }).join("")}${near.map(({ l, nr }) => `<li><span>${esc(l.spec)} ×${esc(fmtQty(l.qty))}${esc(l.unit)}</span><div class="azrow"><span class="tag zk-tag zk-near">${esc(nr)}</span></div></li>`).join("")}</ul><p class="hint">在庫から出した分は、材料屋には注文しません。材料費は「単価×数」でこの注番に入ります。現場は、その工場に取りに来ます。</p>`;
     }
     g("#zkLine").addEventListener("click", e => {
       const b = e.target.closest("[data-zklw]");

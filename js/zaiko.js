@@ -121,9 +121,56 @@ const LEN_KEY = /^(kouzai|pipe):/;
 const lenOf = x => (x && x.unit === "本" && LEN_KEY.test(x.key || "") ? lenMm((x.vals || {})[LEN_ROW]) : null);
 /** 定尺の長さか（品物一覧の「定尺5.5m」などのボタンと同じ長さ） */
 const isStd = (catalog, x) => { const mm = lenOf(x), it = mm && catalog && catalog.item ? catalog.item.get(x.key) : null, r = it && (it.opts || []).find(o => o[0] === LEN_ROW); return !!r && r[1].some(c => /定尺/.test(c) && lenMm(c) === mm); };
-/** えらんだボタンをくらべる形（鋼材・パイプの長さは mm にそろえる：注文の「定尺5.5m」＝在庫の 5500） */
-const matchVals = l => valsKey(l.key && LEN_KEY.test(l.key) && (l.vals || {})[LEN_ROW] ? { ...l.vals, [LEN_ROW]: lenMm(l.vals[LEN_ROW]) ?? l.vals[LEN_ROW] } : l.vals);
-/** 依頼・注文の品物と同じ在庫の品物 → [番号, 品物] か null。品物一覧の品物とえらんだボタンが同じ（(B,N) と (B,N,SW,FW) はべつ）。一覧にない品物は品名と単位 */
+/* ---------- 鋼材・パイプ・パッキンのくらべ方（12/25 野村さん：事務員さんの注文の画面に出す） ----------
+   同じ（same）＝品物・えらんだボタン・長さ（mm にそろえる。注文の「定尺5.5m」「5500L」＝在庫の 5500）・品名のあとの言葉（書きそえ）が、みな同じ → 「在庫あり」と「在庫から出す」
+   近い（near）＝サイズは同じで、長さか、品名のあとの言葉（「ミガキ」「M10タップ」など）だけがちがう → 札だけ（zkNearMsg）
+   鋼板の「切板」は、大きさが品名のあとに書いてある（切板 300×400）ので、それを大きさとしてくらべる。大きさがちがえば、べつの品物。大きさのない切板は、何とも同じにしない */
+const MAT_KEY = /^(kouzai|pipe|packing):/, KIRI = "切板";
+const flat = s => String(s || "").normalize("NFKC").replace(/(\d),(?=\d{3})/g, "$1").replace(/[xX*]/g, "×").replace(/\s*×\s*/g, "×").replace(/\s+/g, " ").trim();
+const upKey = s => flat(s).replace(/\s+/g, "").toUpperCase();
+/** 品物の行を、くらべる形に分ける → { size（長さのほかのボタン）, mm, len, extra（品名のあとの言葉）, base（長さの前までの品名）, ng（大きさのない切板） } */
+function matOf(l) {
+  const v = Object.fromEntries(Object.entries(l.vals || {}).filter(([k, x]) => x && k !== "書いたまま").map(([k, x]) => [k, flat(x)]));
+  const t = flat(lineSpec(l)), T = t.toUpperCase(), long = LEN_KEY.test(l.key || "") ? v[LEN_ROW] || "" : "";
+  if (long) delete v[LEN_ROW];
+  const end = Math.max(0, ...Object.values(v).map(x => { const i = T.indexOf(x.toUpperCase()); return i < 0 ? 0 : i + x.length; }));
+  let extra = t.slice(end).replace(/^[\s×]+/, ""), ng = false;
+  if (long && extra.toUpperCase().startsWith(long.toUpperCase())) extra = extra.slice(long.length).replace(/^mm(?![a-z])/i, "").trim();
+  for (const k of Object.keys(v)) if (v[k] === KIRI) {
+    const m = /^(\d+(?:\.\d+)?(?:×\d+(?:\.\d+)?)+)(?=$|[\s(])\s*(.*)$/.exec(extra);
+    if (m) { v[k] = m[1]; extra = m[2]; } else ng = true;
+  }
+  const mm = long ? lenMm(long) : null;
+  return { size: valsKey(v).toUpperCase(), mm, len: mm != null ? String(mm) : long.toUpperCase(), extra, base: t.slice(0, end), ng };
+}
+/** 品物一覧に当てていない注文（LINE の文のまま）を、長さごとの在庫の品物（a＝matOf）と品名の字でくらべる → { mm, extra } か null（ちがう品物） */
+function matText(a, l) {
+  const t = flat(lineSpec(l)), re = [...a.base.replace(/\s/g, "")].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*");
+  const m = a.base && new RegExp(`^${re}(?=$|[\\s×(]|定尺)`, "i").exec(t);
+  if (!m) return null;
+  const rest = t.slice(m[0].length).replace(/^[\s×]+/, ""), r = /^(?:定尺|L=?)?\d+(?:\.\d+)?(?:mm|m|L)?(?=$|[\s(])/i.exec(rest);
+  return { mm: r ? lenMm(r[0]) : null, extra: r ? rest.slice(r[0].length).trim() : rest };
+}
+/** 在庫の品物 x（鋼材・パイプ・パッキン）と、依頼・注文の品物 l → "same"・"near"・"" */
+function matCmp(x, l) {
+  if (l.key && l.key !== x.key) return "";
+  const a = matOf(x);
+  if (a.ng) return "";
+  let len, ex;
+  if (l.key) {
+    const b = matOf(l);
+    if (b.ng || a.size !== b.size) return "";
+    len = a.len === b.len; ex = upKey(a.extra) === upKey(b.extra);
+  } else if (a.mm == null) return x.unit === l.unit && specKey(x.spec) === specKey(lineSpec(l)) ? "same" : "";
+  else {
+    const b = matText(a, l);
+    if (!b) return "";
+    len = a.mm === b.mm; ex = upKey(a.extra) === upKey(b.extra);
+  }
+  return len && ex && x.unit === l.unit ? "same" : len || a.mm != null ? "near" : "";
+}
+const sameItem = (x, l) => (MAT_KEY.test(x.key || "") ? matCmp(x, l) === "same" : x.unit === l.unit && (x.key && l.key ? x.key === l.key && valsKey(x.vals) === valsKey(l.vals) : specKey(x.spec) === specKey(lineSpec(l))));
+/** 依頼・注文の品物と同じ在庫の品物 → [番号, 品物] か null。品物一覧の品物とえらんだボタンが同じ（(B,N) と (B,N,SW,FW) はべつ）。一覧にない品物は品名と単位。鋼材・パイプ・パッキンは matCmp */
 export function zkMatch(z, l, pl = "") {   // pl＝その工場に置いてある品物だけ（12/25）。書かなければ、残りのある工場（伊予工場が先）
   const m = zkMatches(z, l, pl);
   return m.find(([, x]) => Number(x.qty) > 0) || m[0] || null;
@@ -131,7 +178,7 @@ export function zkMatch(z, l, pl = "") {   // pl＝その工場に置いてあ�
 /** 同じ品物を、置き場の工場ごとに（伊予工場・松前工場の順。12/25：同じ品物が両方の工場にあることもある） */
 export function zkMatches(z, l, pl = "") {
   if (!l) return [];
-  return zkItems(z).filter(([, x]) => (!pl || zkPlaceOf(x) === pl) && x.unit === l.unit && (x.key && l.key ? x.key === l.key && matchVals(x) === matchVals(l) : specKey(x.spec) === specKey(lineSpec(l))))
+  return zkItems(z).filter(([, x]) => (!pl || zkPlaceOf(x) === pl) && sameItem(x, l))
     .sort(([, a], [, b]) => ZK_FACTORIES.indexOf(zkPlaceOf(a)) - ZK_FACTORIES.indexOf(zkPlaceOf(b)));
 }
 /** 事務員さんの注文の画面（依頼から注文・LINE・電話の注文）でくらべる在庫：「事務員さんに見せない」品物（hideOrder: true）をはずす（12/10 野村さん）。
@@ -179,18 +226,33 @@ export function lastStockOrder(orders, place, iid) {
 }
 /** 同じ品物はないけれど、同じサイズのボルトがある（品物一覧の品物・材質・サイズ・長さが同じで、つける物（セット）か単位だけがちがう）→ [番号, 品物] か null。
  *  12/4 野村さん：在庫は (B,N)、依頼が (B,N,SW,FW) や「本」のときに「同じサイズのボルトが在庫にあります（座金はべつ）」と札だけ出す（在庫から出すボタンは出さない） */
-export function zkNear(z, l) {
-  if (!l || !l.key || /^(kouzai|pipe|packing):/.test(l.key) || zkMatch(z, l)) return null;   // ボルトだけ（鋼材・パイプ・パッキンは「同じサイズのボルト」ではない。12/25）
+function zkNear(z, l) {
+  if (!l || !l.key || MAT_KEY.test(l.key) || zkMatch(z, l)) return null;   // ボルトだけ（鋼材・パイプ・パッキンは zkNearMsg の下の分。12/25）
   const strip = v => Object.fromEntries(Object.entries(v || {}).filter(([k, x]) => x && k !== "セット" && k !== "書いたまま"));
   const lk = valsKey(strip(l.vals));
   if (!lk) return null;
   return zkItems(z).find(([, x]) => x.key === l.key && valsKey(strip(x.vals)) === lk && Number(x.qty) > 0) || null;
 }
-/** 同じサイズの札の字 */
-export function zkNearText(x, l) {
+/** 同じサイズの札の字（ボルト） */
+function zkNearText(x, l) {
   const set = (x.vals && x.vals["セット"]) || "", wset = (l.vals && l.vals["セット"]) || "";
   const why = l.unit !== x.unit ? `在庫は${x.unit}（ナットつき）` : /W/.test(wset) && !/W/.test(set) ? "座金はべつ" : "つける物がちがいます";
   return `同じサイズのボルト（${set || x.spec}）が${zkPlaceName(x)}の在庫にあります（残り ${fmtQty(x.qty)}${x.unit}・${why}）`;
+}
+/** ぴったり同じ品物はないけれど、同じサイズの物があるときの札の字（なければ ""）。事務員さんの注文の画面で、札だけ出す（在庫から出すボタンは出さない）
+ *  ボルト：つける物・単位だけがちがう（zkNear）。鋼材・パイプ・パッキン（12/25 野村さん）：「同じサイズの在庫あり（伊予工場 1,200mm ×2本）」。長い順に、工場ごとに出す */
+export function zkNearMsg(z, l) {
+  if (!l) return "";
+  const b = zkNear(z, l);
+  if (b) return zkNearText(b[1], l);
+  const cmp = zkItems(z).filter(([, x]) => Number(x.qty) > 0 && MAT_KEY.test(x.key || "")).map(([, x]) => ({ x, c: matCmp(x, l) }));
+  if (cmp.some(o => o.c === "same")) return "";
+  const near = cmp.filter(o => o.c === "near").map(({ x }) => ({ x, a: matOf(x) })).sort((p, q) => (q.a.mm || 0) - (p.a.mm || 0));
+  if (!near.length) return "";
+  const one = ({ x, a }) => `${a.mm != null ? mmText(a.mm) + " " : ""}${a.extra ? `「${a.extra}」` : ""}×${fmtQty(x.qty)}${x.unit}`;
+  const at = ZK_FACTORIES.map(p => ({ p, ls: near.filter(o => zkPlaceOf(o.x) === p) })).filter(o => o.ls.length);
+  const why = l.key ? matOf(l).extra : (matText(near[0].a, l) || {}).extra || "";   // 注文の品名のあとの言葉（在庫のどれにもないとき、たしかめてもらう）
+  return `同じサイズの在庫あり（${at.map(o => `${PLACE_NAME[o.p]} ${o.ls.map(one).join("・")}`).join("、")}）${why && !near.some(o => upKey(o.a.extra) === upKey(why)) ? `。注文の「${why}」は、在庫の品名にありません` : ""}`;
 }
 /** まだ届いていない在庫用の注文の数（その品物ぶん） */
 export const onOrder = (orders, place, iid) => (orders || []).filter(o => o.status === "wait")
@@ -1449,7 +1511,7 @@ async function onClick(e, w, opts, place, st, draw) {
     if (!ui.addPl) { toast(PL_NEED); return; }
     const back = (line, add) => openZaiko(opts, { ...ui, mode: "item", line: line || null, done: "", addLine: add || null });
     openItem(opts.catalog, t.dataset.key, null, line => back(null, line), null, { label: addBtnText(ui), noDraft: true, noWeb: true, onCancel: () => back(ui.line),
-      lens: { have: (vals, mm) => { const it = opts.catalog.item.get(t.dataset.key), m = zkMatch(st.z || {}, lenLine({ key: it.key, vals, spec: "" }, mm), ui.addPl); return m ? Number(m[1].qty) : null; } } });   // えらんだら、その数・単位ですぐ入れる（12/17 addPicked）
+      lens: { have: (vals, mm, note) => { const it = opts.catalog.item.get(t.dataset.key), m = zkMatch(st.z || {}, lenLine({ key: it.key, vals, note, spec: buildSpec({ ...it, opts: it.opts.filter(o => o[0] !== LEN_ROW) }, vals) }, mm), ui.addPl); return m ? Number(m[1].qty) : null; } } });   // えらんだら、その数・単位ですぐ入れる（12/17 addPicked）
     return;
   }
   if (a === "gotoadd") {   // 品物を足す で、もう在庫にある品物だったとき：その品物の「足す」へ（書いた数・余りはそのまま）

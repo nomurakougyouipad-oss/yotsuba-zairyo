@@ -81,9 +81,9 @@ export const LEN_ROW = "長さ";
 const LEN_CATS = ["kouzai", "pipe"], LEN_MIN = 20, LEN_MAX = 30000;
 /** 長さと本数で入れる品物か（鋼材・パイプで、「長さ」の行があって、単位が本。鋼板・縞板＝大きさ、銅管＝巻 は入らない） */
 export const lenItem = it => !!it && LEN_CATS.includes(it.cat) && it.unit === "本" && (it.opts || []).some(o => o[0] === LEN_ROW);
-/** 長さの字 → mm の数（「定尺5.5m」→ 5500・「5500」「5,500mm」→ 5500）。読めなければ null */
+/** 長さの字 → mm の数（「定尺5.5m」→ 5500・「5500」「5,500mm」→ 5500・注文の「1000L」「L=1000」→ 1000）。読めなければ null */
 export function lenMm(v) {
-  const m = /^(?:定尺)?(\d+(?:\.\d+)?)(mm|m)?$/i.exec(String(v ?? "").normalize("NFKC").replace(/[,\s]/g, ""));
+  const m = /^(?:定尺|L=?)?(\d+(?:\.\d+)?)(mm|m|L)?$/i.exec(String(v ?? "").normalize("NFKC").replace(/[,\s]/g, ""));
   if (!m) return null;
   const n = Math.round(Number(m[1]) * (String(m[2]).toLowerCase() === "m" ? 1000 : 1));
   return n > 0 ? n : null;
@@ -263,7 +263,7 @@ export function openItem(catalog, key, src, onSave, draft = null, o = {}) {
       w.querySelectorAll("#iLens li").forEach(li => {
         const a = li.querySelector("[data-lenmm]"), b = li.querySelector("[data-lenn]"), z = v => String(v).normalize("NFKC").replace(/[,\s]/g, "");
         const t = z(a.value).replace(/mm$/i, ""), mm = /^\d+$/.test(t) ? Number(t) : NaN, n = /^\d+$/.test(z(b.value)) ? Number(z(b.value)) : NaN;
-        const ok = mm >= LEN_MIN && mm <= LEN_MAX, h = li.querySelector("[data-lenhave]"), cur = ok && o.lens.have ? o.lens.have({ ...vals }, mm) : null;
+        const ok = mm >= LEN_MIN && mm <= LEN_MAX, h = li.querySelector("[data-lenhave]"), cur = ok && o.lens.have ? o.lens.have({ ...vals }, mm, g("#iNote").value.trim()) : null;
         h.textContent = cur != null ? `いま在庫に ${fmtQty(cur)}本${n > 0 ? ` → ${fmtQty(cur + n)}本になります` : ""}` : "";
         if (!t) return;
         if (!ok) { if (!bad) { bad = t.length && Number(t) > 0 && Number(t) < LEN_MIN ? `長さは mm で入れてください（${t}m なら ${Math.round(Number(t) * 1000)}）` : `長さは mm の数で入れてください（${LEN_MIN}〜${mmText(LEN_MAX)}。例 1200）`; el = a; } return; }

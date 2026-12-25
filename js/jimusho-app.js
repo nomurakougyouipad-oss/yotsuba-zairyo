@@ -25,7 +25,7 @@ import { slipFormHTML, wireSlipForm, readSlipForm, pickText } from "./kingaku.js
 import { CHUBAN_RE } from "./nippo.js";
 import { quoteState, isOpenQuote, quoteCard, openQuoteForm, quoteHTML, wireQuote, qLines } from "./mitsumori.js";
 import { openAzukari, azItems, lineSpec } from "./azukari.js";
-import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkPlaceOf, zkPlaceName, zkMatches, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNear, zkNearText, zkAutoOpen, zkForOrder } from "./zaiko.js";
+import { ZK_PLACE, PLACE_NAME as ZK_PNAME, zkPlaceOf, zkPlaceName, zkMatches, stockOut, stockBack, zkWatch, openZaiko, lowItems, tanaDue, isWatcher, zkNearMsg, zkAutoOpen, zkForOrder } from "./zaiko.js";
 import { readInvoiceFiles, invoiceSlips, checkInvoice, matchInvoice, outWhy } from "./seikyu-ai.js";
 import { matchSupplier } from "./line-parse.js";
 import { placePickHTML, onFreeInput, placeHintOf, placeHintHTML } from "./basho.js";
@@ -800,9 +800,9 @@ export function startOfficeApp(main, me) {
     const l = r.lines[id], s = zkOf(l), k = `${r.id}/${id}`;
     if (s) return ` <div class="azrow"><span class="tag zk-tag">${esc(ZK_PNAME[s.place] || "工場")}の在庫から ${esc(fmtQty(s.qty))}${esc(l.unit)}（のこり ${esc(fmtQty(Number(l.qty) - Number(s.qty)))}${esc(l.unit)} は材料屋に注文）</span><button type="button" class="linkbtn muted" data-zkback="${esc(id)}">在庫から出すをもどす</button></div>`;
     const ms = zkLeft(l);   // 同じ品物が両方の工場にあれば、工場ごとに1行（12/25）
-    if (!ms.length) {   // 同じサイズのボルトが在庫にあれば札だけ（12/4 野村さん：在庫から出すボタンは出さない）
-      const nr = zkNear(zkZo(), l);
-      return nr ? ` <div class="azrow"><span class="tag zk-tag zk-near">${esc(zkNearText(nr[1], l))}</span></div>` : "";
+    if (!ms.length) {   // 同じサイズのボルト・長さのちがう鋼材とパイプが在庫にあれば札だけ（12/4・12/25 野村さん：在庫から出すボタンは出さない）
+      const nr = zkNearMsg(zkZo(), l);
+      return nr ? ` <div class="azrow"><span class="tag zk-tag zk-near">${esc(nr)}</span></div>` : "";
     }
     const m = ms.find(([iid]) => st.zkAsk === `${k}/${iid}`);
     if (!m) return ms.map(([iid, x]) => ` <div class="azrow"><span class="tag zk-tag">${esc(zkPlaceName(x))}に在庫あり（残り ${esc(fmtQty(x.qty))}${esc(x.unit)}）</span><button type="button" class="btn zk-want" data-zkask="${esc(id)}" data-iid="${esc(iid)}">在庫から出す</button></div>`).join("");
