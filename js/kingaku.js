@@ -8,6 +8,8 @@
 // - 12/12（③ 野村さん・事務員さん「丸棒・平板は来たのにメッシュはまだ」）：事務所が品物2つ以上の「まだ」の注文に新しい納品書を入れるとき（pick）は、
 //   品物ごとに「この納品書にのっている」チェックと「届いた数」。チェックした品物だけ「届いた」（数が足りなければ一部届いた）。
 //   のっていない品物は「まだ」のまま。その場で「取り消す」もできる（入れるときにいっしょに書く）。材料屋のアプリ・直すときは今までどおり
+// - 12/31（野村さん「Kg・¥/kg これ消しておいて」）：材料屋のアプリは kilo:false で Kg・¥/kg の欄を出さない（単価・金額・合計だけ）。
+//   事務所の画面は今までどおり。Kg・¥/kg の欄がない欄でも、計算と読みとりは動く（金額＝単価×数）。前に入れた Kg・¥/kg の記録はそのまま
 import { esc } from "./common.js";
 import { lineText, ymd, fmtQty } from "./tanomu.js";
 import { toPrice, yen, azkText, lineStates, CX_WHY } from "./chumon.js";
@@ -17,7 +19,7 @@ const round2 = n => Math.round(n * 100) / 100;
 
 /** 欄。o＝注文、slip＝前の納品書（直すとき）、date＝はじめの日付（なければ今日）
  *  done＝もう納品書で入っている品物 {品物id: {text: どの納品書か, amount: その金額}}（事務所の新しい納品書のときだけ） */
-export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = false } = {}) {
+export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = false, kilo = true } = {}) {
   // 取り消した品物（12/11）は出さない。ただし少しでも届いていた品物と、前の納品書に入っている品物は出す
   const lines = Object.entries(o.lines || {}).filter(([lid, l]) => !l.cx || (slip && slip.rows && slip.rows[lid]) || Object.values(o.got || {}).some(g => g && g.line === lid));
   const rows = (slip && slip.rows) || {};
@@ -36,11 +38,11 @@ export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = fals
   const sum = Object.values(rows).reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const manual = slip && slip.amount != null && slip.amount !== sum;
   return `
-    <div class="slipform stack" data-slipform>
+    <div class="slipform stack${kilo ? "" : " nokilo"}" data-slipform>
       ${qp ? '<p class="hint">見積の単価を入れてあります。納品書とちがえば直してください。</p>' : ""}
       ${Object.keys(done).length ? `<p class="warn">同じ品物が、もう納品書で入っています（${Object.keys(done).length}品）。2回数えないように、その品物は入れません。</p>` : ""}
       <div class="arows">
-        <div class="arow head" aria-hidden="true"><span>品物</span><span>Kg</span><span>¥/kg</span><span>単価</span><span>金額</span></div>
+        <div class="arow head" aria-hidden="true"><span>品物</span>${kilo ? "<span>Kg</span><span>¥/kg</span>" : ""}<span>単価</span><span>金額</span></div>
         ${lines.map(([lid, l]) => { const r = rows[lid] || {}, pr = slip ? r.price : l.qprice, dn = done[lid], x = ls[lid], pk = !!(pick && x), off = pk && !dn && !on.has(lid), dis = dn || off ? " disabled" : "";
           const u = esc(l.unit || ""), rest = pk ? restOf(x) : 0, wt = pk && (x.st === "w" || x.st === "p");
           // pick：チェック（この納品書にのっている）・届いた数・のっていないときの「取り消す」「品名・数を直す」（12/12）
@@ -51,12 +53,12 @@ export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = fals
           return `<div class="arow${dn ? " done" : ""}${pk ? " pk" : ""}${off ? " off" : ""}" data-lid="${esc(lid)}" data-qty="${esc(String(l.qty))}"${dn ? ` data-done="1" data-doneamt="${esc(String(dn.amount ?? 0))}"` : ""}${pk ? ` data-pick="1" data-st="${x.st}" data-rest="${esc(String(rest))}"` : ""}>
           <span class="a-spec">${pk ? pkHTML : esc(lineText(l) + azkText(l))}${l.azkQty > 0 ? '<span class="hint a-az">預かりの分は、いつもの納品書と同じ書き方で入れてください（0円なら 0）</span>' : ""}
             ${dn ? `<span class="hint warn a-done">納品書で入っています（${esc(dn.text)}）<button type="button" class="linkbtn" data-undone>それでも入れる</button></span>` : ""}</span>
-          <label class="a-cell"><span class="a-lab">Kg</span><input class="inp num" data-s="kg" inputmode="decimal" placeholder="Kg" aria-label="${esc(l.spec)} の重さ（Kg）" value="${esc(r.kg == null ? "" : String(r.kg))}"${dis}></label>
-          <label class="a-cell"><span class="a-lab">¥/kg</span><input class="inp num" data-s="perKg" inputmode="decimal" placeholder="¥/kg" aria-label="${esc(l.spec)} の kg あたりの値段" value="${esc(comma(r.perKg))}"${dis}></label>
+          ${kilo ? `<label class="a-cell"><span class="a-lab">Kg</span><input class="inp num" data-s="kg" inputmode="decimal" placeholder="Kg" aria-label="${esc(l.spec)} の重さ（Kg）" value="${esc(r.kg == null ? "" : String(r.kg))}"${dis}></label>
+          <label class="a-cell"><span class="a-lab">¥/kg</span><input class="inp num" data-s="perKg" inputmode="decimal" placeholder="¥/kg" aria-label="${esc(l.spec)} の kg あたりの値段" value="${esc(comma(r.perKg))}"${dis}></label>` : ""}
           <label class="a-cell"><span class="a-lab">単価</span><input class="inp num" data-s="price" inputmode="decimal" placeholder="単価" aria-label="${esc(l.spec)} の単価" value="${esc(dn ? "" : comma(pr))}"${dis}></label>
           <span class="num a-amt" data-s="amount"></span></div>`; }).join("")}
       </div>
-      <span class="hint">Kg と ¥/kg は、書かなくてもかまいません。入れると、金額と単価が自動で出ます。単価を入れると、金額（単価×数）が出ます。合計だけでもかまいません。</span>
+      <span class="hint">${kilo ? "Kg と ¥/kg は、書かなくてもかまいません。入れると、金額と単価が自動で出ます。" : ""}単価を入れると、金額（単価×数）が出ます。合計だけでもかまいません。</span>
       <div class="atotal"><label>合計（税抜）<span class="req">必ず</span></label>
         <div class="yen-in"><input class="inp num" data-s="total" inputmode="numeric" placeholder="0" aria-label="合計（税抜）" value="${manual ? esc(yen(slip.amount)) : ""}"${manual ? ' data-manual="1"' : ""}><span>円</span></div></div>
       <div class="two">
@@ -67,13 +69,14 @@ export function slipFormHTML(o, { slip = null, date = "", done = {}, pick = fals
     </div>`;
 }
 
-/** 1行：Kg と ¥/kg があれば 金額＝Kg×¥/kg・単価＝金額÷数。なければ 金額＝単価×数。合計は、手で入れていなければ金額の合計 */
+/** 1行：Kg と ¥/kg があれば 金額＝Kg×¥/kg・単価＝金額÷数。なければ 金額＝単価×数。合計は、手で入れていなければ金額の合計
+ *  Kg・¥/kg の欄がない欄（材料屋のアプリ・12/31）は、いつも 金額＝単価×数 */
 export function calcSlipForm(box, changed) {
   let sum = 0, any = false;
   box.querySelectorAll(".arow[data-lid]").forEach(r => {
     const g = a => r.querySelector(`[data-s="${a}"]`), qi = g("qty"), q = qi ? toPrice(qi.value) || 0 : Number(r.dataset.qty) || 0;   // 数は「届いた数」の欄（12/12。あれば）
     if (r.dataset.done || r.classList.contains("off")) { g("amount").textContent = ""; return; }   // もう納品書で入っている品物（11/4）・この納品書にない品物（12/12）
-    const kg = toPrice(g("kg").value), pk = toPrice(g("perKg").value);
+    const kgEl = g("kg"), pkEl = g("perKg"), kg = kgEl ? toPrice(kgEl.value) : null, pk = pkEl ? toPrice(pkEl.value) : null;
     let amount = null;
     if (kg != null && pk != null) {
       amount = Math.round(kg * pk);
@@ -153,10 +156,11 @@ export function readSlipForm(box, o) {
       lines[r.dataset.lid] = q;
     }
     for (const k of ["kg", "perKg", "price"]) {
+      if (!g(k)) continue;   // Kg・¥/kg の欄がない欄（材料屋のアプリ・12/31）
       const s = g(k).value.trim();
       if (!s) continue;
       const n = toPrice(s);
-      if (n == null || n < 0) return { err: "数でない所があります（Kg・¥/kg・単価）", focus: g(k) };
+      if (n == null || n < 0) return { err: g("kg") ? "数でない所があります（Kg・¥/kg・単価）" : "数でない所があります（単価）", focus: g(k) };
       x[k] = n;
     }
     const at = g("amount").textContent.trim();
