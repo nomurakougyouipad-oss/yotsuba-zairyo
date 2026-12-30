@@ -556,6 +556,9 @@ ul.plain{margin:0;padding-left:1.2em}
 .slipform .a-cell{display:flex;flex-direction:column;gap:2px;min-width:0}
 .slipform .a-lab{display:none;font-size:12px;font-weight:700;color:var(--muted)}
 @media (max-width:640px){.slipform .a-lab{display:block}.slipform .a-amt:not(:empty)::before{content:"金額　";font-size:12px;color:var(--muted)}}
+/* 材料屋のアプリの金額の欄は Kg・¥/kg なし（12/31）：品物・単価・金額の3つ。スマホでは品物の下に 単価｜金額 をならべる */
+.slipform.nokilo .arow{grid-template-columns:minmax(0,1fr) 120px 110px}
+@media (max-width:640px){.slipform.nokilo .arow{grid-template-columns:repeat(2,minmax(0,1fr))}.slipform.nokilo .arow .a-amt{grid-column:auto;align-self:end;padding-bottom:12px}}
 /* 「▼ 明細を見る（5行）」：わくのあるボタンの形（11/4 事務員さん。前の「明細（5行）」は、ただの字に見えて気づきにくかった）。開くと「▲ 明細をとじる」 */
 .mrows>summary{list-style:none;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:44px;padding:4px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);color:var(--fg);font-weight:700;font-size:14px;cursor:pointer;width:fit-content;max-width:100%}
 .mrows>summary::-webkit-details-marker{display:none}
@@ -948,7 +951,6 @@ ul.plain{margin:0;padding-left:1.2em}
 .paper-fit{margin:0 auto;overflow:hidden;background:#fff}
 .paper-fit iframe{display:block;width:794px;border:0;transform-origin:0 0;background:#fff}
 .paper-btn{align-self:flex-start;margin-top:auto}
-.a-kilo{display:block;margin-top:2px}
 .lightbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;padding:16px}
 .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;background:#fff}
 .lightbox .x{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px}
