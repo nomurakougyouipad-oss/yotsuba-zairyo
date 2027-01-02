@@ -1170,6 +1170,7 @@ export function startOfficeApp(main, me) {
     const dayText = s => s.slice(5).replace("-", "/").replace(/^0/, "");   // 2026-10-20 → 10/20
     return `
       <div class="block" id="slipBlock"><h3>納品書の金額</h3>
+        ${o.supMemo ? `<p class="supmemo"><b>材料屋からのメモ</b>　${esc(o.supMemo)}</p>` : ""}
         ${sl.length ? `<ul class="slips">${sl.map(([sid, s]) => st.slipFix === `${o.id}/${sid}` ? `
           <li><div class="sl-top"><span class="sl-lab">納品書を直す</span><span class="suptag">材料屋が入れた</span></div>
             <div data-fixbox>${slipFormHTML(o, { slip: s })}</div>
@@ -1420,7 +1421,7 @@ export function startOfficeApp(main, me) {
       act = `<div class="block act" style="--c:${s.color}"><h3>つぎにやること</h3>
           ${app && o.supState === "sent" ? (noReply(o) ? '<p class="warn">材料屋のアプリで、まだ受けていません（送った日のつぎの日になりました。土日はのぞく）。電話して、たしかめてください。</p>' : '<p class="hint">材料屋のアプリで、まだ受けていません。</p>') : ""}
           ${deliverPlan(o) ? `<p>材料屋が受けました：<b>${esc(deliverPlan(o))}</b> に届ける予定です。</p>` : ""}
-          <p>${multi && lc.a ? "のこりの品物は届きましたか？" : "材料は届きましたか？"}<br><span class="hint">${app ? "材料屋がアプリで「届けました」を押すと、自動で「届いた」になります。" : ""}納品書が来ていれば、下の「納品書の金額」で入れると${perLine(o) ? "、のっている品物が" : ""}「届いた」になります。</span></p>
+          <p>${multi && lc.a ? "のこりの品物は届きましたか？" : "材料は届きましたか？"}<br><span class="hint">${app ? "材料屋がアプリで「届けます」を押すと、自動で「届いた」になります。" : ""}納品書が来ていれば、下の「納品書の金額」で入れると${perLine(o) ? "、のっている品物が" : ""}「届いた」になります。</span></p>
           ${isKakou(o) ? kakouActHTML(o) : multi ? todoActHTML(o, lc) : `<div data-ppwrap><button type="button" class="btn primary big" data-arrive="${esc(o.id)}">届いた（金額はあとで）</button>${lc.rest.length === 1 ? ppMoreHTML() : ""}</div>`}</div>`;
     } else if (o.status === "arrived") {
       act = `<div class="block act" style="--c:${s.color}"><h3>つぎにやること</h3>
