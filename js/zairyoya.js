@@ -130,8 +130,7 @@ function showCode(me) {
    - 12/24 野村さん：タブを3つにした（① 受ける／② 届ける・金額／③ 終わった）。② で金額も入れて「届けました」を1回押すと、届けた＋金額まで終わる。
      「本当に？」は聞かない（かわりに、ボタンに送る金額を出す）。金額が分からなければ空のまま押せて、② に「金額まだ」でのこる。
      データの形（supState）とルールは前のまま（accepted → delivered → priced を、つづけて2回書く）
-   - 12/31 野村さん「Kg・¥/kg これ消しておいて」：「② 届ける・金額」の欄は、単価・金額・合計だけ（Kg・¥/kg の欄を出さない。kingaku.js の kilo:false）。
-     12/24 の「前回の ¥/kg を先に入れておく（kiloHints）」「単位が kg なら重さを先に入れる」もやめた。前に送った Kg・¥/kg の記録はそのまま
+   - 12/24：Kg と ¥/kg を入れると単価が出る。¥/kg は、同じ品物の前回の値段を先に入れておく（kiloHints）。注文の単位が kg なら、重さも先に入れておく
    - 12/24：注文書の紙（事務所がメールにつける PDF と同じ）を、カードと注文の画面から見る（js/chumonsho.js）
    - 2-6：通知をオンにすると、新しい注文・直した・取り消しが届く（サーバーの係 zairyoNotifyOrder）。押すと zairyoya.html?o=注文 で、その注文を開く。
      一覧のカードは色の帯と大きな印（新しい・直した・取り消し）、「① 受ける」の数は赤。印は「受けました」「わかりました」を押すまで消えない。
@@ -240,7 +239,7 @@ function showHome(me) {
       p.scrollTop = y;
       const w = p.querySelector("#supOrderWrap");
       const box = w.querySelector("[data-slipform]");
-      if (box) setupPrice(w, box, o, ui[o.id]);   // 金額の欄（js/kingaku.js。Kg・¥/kg なし 12/31）
+      if (box) setupPrice(w, box, o, ui[o.id], kiloHints(orders || [], o));   // 金額の欄（js/kingaku.js）
       if (!isCx(o) && hasAttach(o)) fillDownloads(w, o);   // 図面・写真（2-5）
       w.addEventListener("click", e => onAct(e, w).catch(ex => {
         const er = w.querySelector(".act-err");
@@ -441,7 +440,7 @@ function actHTML(o, u) {
       ${u.changeDate ? `${dateIn(o.deliverDate)}<div class="row"><button type="button" class="btn primary" data-act="dateyes">この日に変える</button><button type="button" class="btn" data-act="dateno">やめる</button></div>`
         : `<div class="row"><span>届ける日：<b>${o.deliverDate ? esc(kibouText(o.deliverDate)) : "まだ決めていません"}</b></span><button type="button" class="linkbtn" data-act="date">${o.deliverDate ? "変える" : "入れる"}</button></div>`}
       ${azOf(o) ? '<p class="hint">「預かりから」の分は、届けると、預かりの残りから自動でへります。</p>' : ""}
-      ${hasSlips(o) ? had : slipFormHTML(o, { kilo: false })}
+      ${hasSlips(o) ? had : slipFormHTML(o)}
       <button type="button" class="btn primary big" data-act="deliver" data-go>届けました</button>
       ${hasSlips(o) ? "" : '<p class="hint">金額がまだ分からないときは、空のまま押せます。あとで、この注文に入れられます。</p>'}${err}</div>`;
   if (o.supState === "delivered" && hasSlips(o)) return `
@@ -451,7 +450,7 @@ function actHTML(o, u) {
   if (o.supState === "delivered") return `
     <div class="block act" style="--c:var(--blue)"><h3>つぎにやること：金額を入れる</h3>
       <p>${o.supDeliveredAt ? `${md(o.supDeliveredAt)} に届けました。` : "届けました。"}金額がまだです。</p>
-      ${slipFormHTML(o, { date: o.supDeliveredAt ? dayOf(o.supDeliveredAt) : "", kilo: false })}
+      ${slipFormHTML(o, { date: o.supDeliveredAt ? dayOf(o.supDeliveredAt) : "" })}
       <button type="button" class="btn primary big" data-act="price" data-go>この金額を送る</button>${err}</div>`;
   const sup = (o.slips || {}).sup;
   return `<div class="block act" style="--c:var(--grey)"><h3>この注文はおわりです</h3>
@@ -460,20 +459,61 @@ function actHTML(o, u) {
       <p class="hint">金額がちがっていたら、よつば建設工業に電話してください。</p></div>`;
 }
 
-/* ---------- 金額の欄（12/24。12/31 野村さん「Kg・¥/kg これ消しておいて」：単価・金額・合計だけ） ---------- */
+/* ---------- 金額の欄（12/24 野村さん「重さなどを入力すれば、もう単価が出るように」） ---------- */
+const norm = t => String(t || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+const isKg = u => ["kg", "キロ"].includes(norm(u));
+/** 品物ごとの前回の ¥/kg（この材料屋あての、いままでの納品書の明細から。重さと ¥/kg が両方ある行だけ）
+ *  → { 品物id: { perKg, date, spec, same } }。same＝まったく同じ品物。ちがえば、同じ種類・同じ材質でいちばん新しいもの */
+function kiloHints(orders, o) {
+  const rows = [];
+  for (const x of orders) {
+    if (isCx(x) || x.id === o.id) continue;
+    for (const [, s] of slipsOf(x)) for (const [lid, r] of Object.entries(s.rows || {}))
+      if (r && r.kg > 0 && r.perKg > 0) rows.push({ perKg: r.perKg, date: s.date || "", spec: r.spec || "", line: (x.lines || {})[lid] || {} });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  const mat = l => norm((l.vals || {}).材質), out = {};
+  for (const [lid, l] of Object.entries(o.lines || {})) {
+    const me = norm(l.spec + (l.note || "")), eq = rows.find(r => norm(r.spec) === me);
+    const near = eq || (l.key && mat(l) ? rows.find(r => r.line.key === l.key && mat(r.line) === mat(l)) : null);
+    if (near) out[lid] = { perKg: near.perKg, date: near.date, spec: near.spec, same: !!eq };
+  }
+  return out;
+}
 const cell = (r, k) => r.querySelector(`[data-s="${k}"]`);
-/** 開いた注文の金額の欄をととのえる：入れかけの字・ボタンの金額 */
-function setupPrice(w, box, o, u) {
+/** 開いた注文の金額の欄をととのえる：前回の ¥/kg・入れかけの字・ボタンの金額 */
+function setupPrice(w, box, o, u, hints) {
   const go = w.querySelector("[data-go]"), first = o.supState === "accepted";
   const label = () => { const t = toPrice(cell(box, "total").value); go.textContent = first ? (t == null ? "届けました" : `届けました（${yen(t)}円を送る）`) : t == null ? "この金額を送る" : `${yen(t)}円を送る`; };
   const hint = box.querySelector(".arows + .hint");
-  if (hint) hint.textContent = "単価を入れると、金額（単価×数）が自動で出ます。合計だけでも入れられます。";
+  if (hint) hint.textContent = "重さ（Kg）と ¥/kg を入れると、単価と金額が自動で出ます。単価だけ、合計だけでも入れられます。";
   if (first) box.querySelector(".atotal .req")?.remove();   // 金額はあとでもよい
   wireSlipForm(box, () => { u.dirty = true; label(); });
+  box.querySelectorAll(".arow[data-lid]").forEach(r => {
+    const l = (o.lines || {})[r.dataset.lid] || {}, h = hints[r.dataset.lid], kg = cell(r, "kg"), pk = cell(r, "perKg");
+    if (cell(r, "price").value || l.azkQty > 0) return;   // 見積の単価がある・預かりの分は、そのまま
+    if (isKg(l.unit)) { kg.value = fmtQty(l.qty); kg.dataset.auto = "1"; }
+    if (h) {
+      const when = h.date ? `${Number(h.date.slice(5, 7))}/${Number(h.date.slice(8))} の` : "前の";
+      const n = document.createElement("span");
+      n.className = "hint a-kilo";
+      if (h.same) { pk.value = String(h.perKg); pk.dataset.auto = "1"; n.textContent = `¥/kg は、前回（${when}納品書）の値段を入れてあります。ちがえば直してください。`; }
+      else {
+        n.textContent = `前回：${h.spec}（${when}納品書）　`;
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "linkbtn"; b.textContent = `¥${yen(h.perKg)}/kg を使う`;
+        b.addEventListener("click", () => { pk.value = String(h.perKg); pk.dispatchEvent(new Event("input", { bubbles: true })); kg.focus(); });
+        n.append(b);
+      }
+      r.querySelector(".a-spec").append(n);
+    }
+    if (kg.value && pk.value) calcSlipForm(box, kg);
+  });
+  box.addEventListener("input", e => { delete e.target.dataset.auto; });
   if (u.raw) {   // 入れかけの字をもどす
     for (const [lid, x] of Object.entries(u.raw.rows)) {
       const r = box.querySelector(`.arow[data-lid="${CSS.escape(lid)}"]`);
-      if (r && x && x.price != null) cell(r, "price").value = x.price;
+      if (r) for (const k of ["kg", "perKg", "price"]) { cell(r, k).value = x[k]; if (x.auto.includes(k)) cell(r, k).dataset.auto = "1"; else delete cell(r, k).dataset.auto; }
     }
     const t = cell(box, "total");
     if (u.raw.manual) { t.value = u.raw.total; t.dataset.manual = "1"; }
@@ -487,19 +527,31 @@ function grabPrice(u) {
   const box = document.querySelector("#supOrderWrap [data-slipform]");
   if (!u || !u.dirty || !box) return;
   const t = cell(box, "total"), rows = {};
-  box.querySelectorAll(".arow[data-lid]").forEach(r => { rows[r.dataset.lid] = { price: cell(r, "price").value }; });
+  box.querySelectorAll(".arow[data-lid]").forEach(r => { rows[r.dataset.lid] = { kg: cell(r, "kg").value, perKg: cell(r, "perKg").value, price: cell(r, "price").value, auto: ["kg", "perKg"].filter(k => cell(r, k).dataset.auto) }; });
   u.raw = { rows, total: t.value, manual: !!t.dataset.manual, no: cell(box, "no").value, date: cell(box, "date").value };
 }
 /** 欄を読む → {}（何も入れていない＝金額はあとで）・{ slip }・{ err, focus } */
 function readPrice(box, o) {
-  const rs = [...box.querySelectorAll(".arow[data-lid]")], total = cell(box, "total");
-  if (!rs.some(r => cell(r, "price").value.trim()) && !total.value.trim()) return {};
-  const x = readSlipForm(box, o);
-  if (x.err) return x;
-  // 金額のない品物がのこっている（合計を手で入れたときは、合計だけでよい）
-  const miss = total.dataset.manual ? null : rs.find(r => !x.slip.rows[r.dataset.lid]);
-  if (miss) return { err: `金額がまだの品物があります：${(o.lines[miss.dataset.lid] || {}).spec || ""}（0円なら、単価に 0 を入れてください）`, focus: cell(miss, "price") };
-  return x;
+  const rs = [...box.querySelectorAll(".arow[data-lid]")];
+  // 先に入れておいた字（¥/kg・注文の単位が kg の重さ）だけで、もう片方が空なら、入れていないのと同じ
+  const idle = rs.flatMap(r => [[cell(r, "perKg"), cell(r, "kg")], [cell(r, "kg"), cell(r, "perKg")]]).filter(([a, b]) => a.dataset.auto && !b.value.trim()).map(([a]) => a);
+  const keep = idle.map(i => i.value);
+  idle.forEach(i => { i.value = ""; });
+  try {
+    const typed = rs.some(r => ["kg", "perKg", "price"].some(k => cell(r, k).value.trim())), total = cell(box, "total");
+    if (!typed && !total.value.trim()) return {};
+    for (const r of rs) {   // 重さか ¥/kg の片方だけ
+      const kg = cell(r, "kg"), pk = cell(r, "perKg");
+      if (!cell(r, "amount").textContent.trim() && !total.dataset.manual && !!kg.value.trim() !== !!pk.value.trim())
+        return { err: kg.value.trim() ? "¥/kg も入れてください（単価が自動で出ます）" : "重さ（Kg）も入れてください（単価が自動で出ます）", focus: kg.value.trim() ? pk : kg };
+    }
+    const x = readSlipForm(box, o);
+    if (x.err) return x;
+    // 金額のない品物がのこっている（合計を手で入れたときは、合計だけでよい）
+    const miss = total.dataset.manual ? null : rs.find(r => !x.slip.rows[r.dataset.lid]);
+    if (miss) return { err: `金額がまだの品物があります：${(o.lines[miss.dataset.lid] || {}).spec || ""}（0円なら、単価に 0 を入れてください）`, focus: cell(miss, "kg") };
+    return x;
+  } finally { idle.forEach((i, n) => { i.value = keep[n]; }); }
 }
 
 /** 注文の中身（右から出る） */
