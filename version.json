@@ -1,5 +1,5 @@
 {
- "v": "546b71506a",
+ "v": "5ce9dcd5f7",
  "files": [
   "js/ai-kurabe.js",
   "js/azukari.js",
@@ -28,6 +28,7 @@
   "js/naosu.js",
   "js/nippo.js",
   "js/nouhin.js",
+  "js/omosa.js",
   "js/pdf.js",
   "js/seikyu-ai.js",
   "js/seikyu-kurabe.js",
