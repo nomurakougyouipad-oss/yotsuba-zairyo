@@ -556,6 +556,17 @@ ul.plain{margin:0;padding-left:1.2em}
 .slipform .a-cell{display:flex;flex-direction:column;gap:2px;min-width:0}
 .slipform .a-lab{display:none;font-size:12px;font-weight:700;color:var(--muted)}
 @media (max-width:640px){.slipform .a-lab{display:block}.slipform .a-amt:not(:empty)::before{content:"金額　";font-size:12px;color:var(--muted)}}
+/* 材料屋のアプリの金額の欄（1/2）：¥/kg の上で ¥/kg・¥/個 をえらぶ。¥/個 のときは重さを使わないので、うすくする */
+.slipform.supform .arow{grid-template-columns:minmax(0,1fr) 84px 100px 96px 92px;align-items:end}
+.slipform.supform .arow:not(.head){padding-top:8px;border-top:1px solid var(--line)}
+.slipform.supform .a-spec{align-self:center}
+.slipform.supform .a-amt{align-self:end;padding-bottom:13px}
+.slipform.supform .arow .inp{padding-left:9px;padding-right:9px}
+.slipform.supform .a-per select.inp{min-height:36px;padding:2px 6px;font-size:14px;font-weight:700}
+.slipform.supform .arow.ko [data-s="kg"]{opacity:.35}
+.a-omosa{display:block;margin-top:2px}
+.supmemo{white-space:pre-wrap;overflow-wrap:anywhere;border-left:4px solid var(--blue);padding:6px 10px;background:var(--surface2);border-radius:6px}
+@media (max-width:640px){.slipform.supform .arow{grid-template-columns:repeat(3,minmax(0,1fr))}.slipform.supform .a-amt{padding-bottom:2px}}
 /* 「▼ 明細を見る（5行）」：わくのあるボタンの形（11/4 事務員さん。前の「明細（5行）」は、ただの字に見えて気づきにくかった）。開くと「▲ 明細をとじる」 */
 .mrows>summary{list-style:none;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:44px;padding:4px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);color:var(--fg);font-weight:700;font-size:14px;cursor:pointer;width:fit-content;max-width:100%}
 .mrows>summary::-webkit-details-marker{display:none}
