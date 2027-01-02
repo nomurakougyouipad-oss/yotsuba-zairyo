@@ -140,8 +140,8 @@ function showCode(me) {
      一覧のカードは色の帯と大きな印（新しい・直した・取り消し）、「① 受ける」の数は赤。印は「受けました」「わかりました」を押すまで消えない。
      直した注文は、直したところに色をつけて「4枚 → 5枚」（事務所が直す前の値 supPrev とくらべる）。取り消しの注文は全体を灰色に、品物に線 */
 const TAB_KEY = "yotsuba-zairyoya-tab";
-/** メモの欄（1/2）。ルール（orders の supMemo）を本物に入れてから true にする。入れる前に true にすると、メモを書いた注文が送れない */
-const MEMO = false;
+/** メモの欄（1/2）。本物のルールに orders の supMemo を入れた（1/2）ので出す */
+const MEMO = true;
 const isCx = o => o.status === "cancelled";
 /** 事務所が取り消した（まだ「わかりました」を押していない） */
 const needCx = o => isCx(o) && !o.supCxSeenAt;
