@@ -131,6 +131,7 @@ function showCode(me) {
      「本当に？」は聞かない（かわりに、ボタンに送る金額を出す）。金額が分からなければ空のまま押せて、② に「金額まだ」でのこる。
      データの形（supState）とルールは前のまま（accepted → delivered → priced を、つづけて2回書く）
    - 12/24：Kg と ¥/kg を入れると単価が出る。¥/kg は、同じ品物の前回の値段を先に入れておく（kiloHints）。注文の単位が kg なら、重さも先に入れておく
+   - 1/2 野村さん「小野建でしっかり入力ができるように」：Kg か ¥/kg の片方だけ入れたら、単価・合計が入っていても送らずに、もう片方を入れるよう出す
    - 12/24：注文書の紙（事務所がメールにつける PDF と同じ）を、カードと注文の画面から見る（js/chumonsho.js）
    - 2-6：通知をオンにすると、新しい注文・直した・取り消しが届く（サーバーの係 zairyoNotifyOrder）。押すと zairyoya.html?o=注文 で、その注文を開く。
      一覧のカードは色の帯と大きな印（新しい・直した・取り消し）、「① 受ける」の数は赤。印は「受けました」「わかりました」を押すまで消えない。
@@ -540,10 +541,12 @@ function readPrice(box, o) {
   try {
     const typed = rs.some(r => ["kg", "perKg", "price"].some(k => cell(r, k).value.trim())), total = cell(box, "total");
     if (!typed && !total.value.trim()) return {};
-    for (const r of rs) {   // 重さか ¥/kg の片方だけ
+    for (const r of rs) {   // 重さか ¥/kg の片方だけ。単価や合計が入っていても止める（1/2 野村さん「しっかり入力ができるように」：
+      // Kg 5・単価 4 で、重さが使われずに 単価×数 の金額で送れていた）。先に入れておいた字だけのときは、上で空にしてある
       const kg = cell(r, "kg"), pk = cell(r, "perKg");
-      if (!cell(r, "amount").textContent.trim() && !total.dataset.manual && !!kg.value.trim() !== !!pk.value.trim())
-        return { err: kg.value.trim() ? "¥/kg も入れてください（単価が自動で出ます）" : "重さ（Kg）も入れてください（単価が自動で出ます）", focus: kg.value.trim() ? pk : kg };
+      if (!!kg.value.trim() !== !!pk.value.trim())
+        return { err: kg.value.trim() ? "重さ（Kg）を入れたときは、¥/kg も入れてください（重さ×¥/kg で金額が出ます）。重さを使わないときは、Kg の数を消してください"
+          : "¥/kg を入れたときは、重さ（Kg）も入れてください（重さ×¥/kg で金額が出ます）。重さを使わないときは、¥/kg の数を消してください", focus: kg.value.trim() ? pk : kg };
     }
     const x = readSlipForm(box, o);
     if (x.err) return x;
